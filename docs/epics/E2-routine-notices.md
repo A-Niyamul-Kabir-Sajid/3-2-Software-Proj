@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **In review** |
+| Status | **Done** |
 | Owner | Dev2 |
 | Reviewer | Dev1 |
 | Branch | `feature/E2-routine-notices` |
