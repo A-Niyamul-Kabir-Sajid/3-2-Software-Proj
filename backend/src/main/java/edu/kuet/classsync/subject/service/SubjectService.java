@@ -1,5 +1,6 @@
 package edu.kuet.classsync.subject.service;
 
+import edu.kuet.classsync.assignment.repository.AssignmentRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
@@ -28,13 +29,16 @@ public class SubjectService {
     private final SubjectRepository subjectRepository;
     private final UserRepository userRepository;
     private final RoutineSlotRepository routineSlotRepository;
+    private final AssignmentRepository assignmentRepository;
 
     public SubjectService(SubjectRepository subjectRepository,
                           UserRepository userRepository,
-                          RoutineSlotRepository routineSlotRepository) {
+                          RoutineSlotRepository routineSlotRepository,
+                          AssignmentRepository assignmentRepository) {
         this.subjectRepository = subjectRepository;
         this.userRepository = userRepository;
         this.routineSlotRepository = routineSlotRepository;
+        this.assignmentRepository = assignmentRepository;
     }
 
     @Transactional(readOnly = true)
@@ -81,6 +85,9 @@ public class SubjectService {
         Subject subject = find(id);
         if (routineSlotRepository.existsBySubjectId(id)) {
             throw new ConflictException("Subject " + id + " is in use by routine slots");
+        }
+        if (assignmentRepository.existsBySubjectId(id)) {
+            throw new ConflictException("Subject " + id + " is in use by assignments");
         }
         subjectRepository.delete(subject);
     }
