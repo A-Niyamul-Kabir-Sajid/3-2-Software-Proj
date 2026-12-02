@@ -126,9 +126,9 @@ This section is the summary. **The detailed, implementable spec for each epic is
 ### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **Not done**
 
 > **Full spec:** [epics/E4-chat.md](epics/E4-chat.md)
-- [ ] E4-S1 Entity `ChatMessage` (M:1 sender) and repository
-- [ ] E4-S2 WebSocket/STOMP `/ws`, topic `/topic/class`, JWT auth on CONNECT, `ChatRoom` Mediator
-- [ ] E4-S3 `ChatController` REST: `GET /chat/messages` (paginated history), `DELETE /chat/messages/{id}` (ADMIN/author)
+- [x] E4-S1 Entity `ChatMessage` (M:1 sender) and repository
+- [x] E4-S2 WebSocket/STOMP `/ws`, topic `/topic/class`, JWT auth on CONNECT, `ChatRoom` Mediator
+- [x] E4-S3 `ChatController` REST: `GET /chat/messages` (paginated history), `DELETE /chat/messages/{id}` (ADMIN/author)
 - [ ] E4-S4 Observer: publish an event when a notice or assignment is created, so the frontend gets a toast
 - [ ] E4-S5 Frontend chat page wired (live messages, history)
 - [ ] E4-S6 Tests: 3 unit + 2 integration

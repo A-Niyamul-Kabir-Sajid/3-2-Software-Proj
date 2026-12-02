@@ -75,3 +75,17 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 `NoticeResponse` = `{id, title, body, pinned, author:{id, name}, createdAt, updatedAt}`.
 
 <!-- E3: Assignments, Comments, Files, Forms · E4: Chat · E5: Assistant -->
+
+## Chat (E4)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/chat/messages?before&size | authenticated | optional ISO `before` cursor, default size 30 | 200 newest-first `ChatMessageResponse[]` excluding deleted messages | 400, 401 |
+| DELETE | /api/v1/chat/messages/{id} | sender, ADMIN | none | 204; broadcasts a deleted event | 401, 403, 404 |
+| GET | /api/v1/chat/online | authenticated | none | 200 `{online:[{id,name}]}` | 401 |
+
+`ChatMessageResponse` = `{id,sender:{id,name,role},content,sentAt}`.
+
+### Chat WebSocket (E4)
+- Connect to `/ws` using STOMP and send `Authorization: Bearer <jwt>` as a CONNECT native header. Invalid, expired, revoked, or missing tokens are rejected.
+- Send chat payloads `{ "content": "..." }` to `/app/chat.send`; messages are broadcast to `/topic/class`.
+- Subscribe to `/topic/presence` for `{online:[{id,name}]}` updates. Deleted messages are broadcast to `/topic/class` as `{type:"DELETED",id}`.
