@@ -28,6 +28,11 @@
     routine: null,
     subjects: [],
     noticesPage: null,
+    chatMessages: [],
+    chatOnlineUsers: [],
+    chatConnected: false,
+    chatConnectionError: '',
+    chatError: '',
     loading: false,
     error: '',
     statusMsg: '',
@@ -266,9 +271,35 @@
       <button class="btn sm ghost" data-form="${f.id}">${f.done ? 'Done' : 'Mark filled'}</button></div></div>`).join('')}</div>`;
     },
     chat() {
-      return `<h1>Group <em>chat</em></h1><p class="sub">Real-time class room (mock data for now).</p>
-      <div class="card chat" id="msgs">${D.chat.map(msg).join('')}</div>
-      <div class="row"><input id="ci" placeholder="Message class…"><button class="btn" id="send">Send</button></div>`;
+      const currentUser = Api.user();
+      const messages = [...state.chatMessages].reverse();
+      const items = messages.map(message => {
+        const sender = message.sender || {};
+        const ownMessage = currentUser && String(sender.id) === String(currentUser.id);
+        const sentAt = message.sentAt ? new Date(message.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        return `<div class="chat-message ${ownMessage ? 'me' : ''}">
+          <div class="msg ${ownMessage ? 'me' : ''}">
+            <small>${esc(sender.name || 'Unknown')}${sender.role ? ` · ${esc(sender.role)}` : ''}
+              <span class="chat-message-meta">${esc(sentAt)}
+                ${ownMessage ? `<button class="btn sm ghost" data-chat-delete="${esc(message.id)}" aria-label="Delete message">Delete</button>` : ''}
+              </span>
+            </small>${esc(message.content)}
+          </div>
+        </div>`;
+      }).join('');
+      const connectionMessage = !navigator.onLine
+        ? 'Chat unavailable offline. Showing the most recently cached messages.'
+        : state.chatConnectionError || (!state.chatConnected ? 'Connecting to class chat…' : '');
+      return `<h1>Group <em>chat</em></h1><p class="sub">Live class messages and recent history.</p>
+      <div class="chat-toolbar"><span>${state.chatOnlineUsers.length} online</span><span>${state.chatConnected ? 'Connected' : 'Disconnected'}</span></div>
+      ${connectionMessage ? `<p class="chat-offline" role="status">${esc(connectionMessage)}</p>` : ''}
+      ${state.chatError && !state.chatMessages.length ? `<p class="err" role="alert">${esc(state.chatError)}</p>` : ''}
+      <div class="card chat" id="msgs" aria-live="polite">${items || '<p class="sub">No messages yet.</p>'}</div>
+      <p class="err" id="chatErr" role="alert">${esc(state.chatError && state.chatMessages.length ? state.chatError : '')}</p>
+      <form class="row" id="chatForm">
+        <input id="ci" maxlength="2000" autocomplete="off" placeholder="Message class…" ${!navigator.onLine || !state.chatConnected ? 'disabled' : ''}>
+        <button class="btn" id="send" ${!navigator.onLine || !state.chatConnected ? 'disabled' : ''}>Send</button>
+      </form>`;
     },
     assistant() {
       return `<h1>AI <em>assistant</em></h1><p class="sub">Type one prompt. I'll understand it and ask for confirmation before changing anything.</p>
@@ -318,6 +349,55 @@
     }
   }
 
+  function chatCacheKey() {
+    const user = Api.user();
+    return user ? `classsync.chat.${user.id}` : null;
+  }
+
+  function readChatCache() {
+    const key = chatCacheKey();
+    if (!key) return [];
+    try {
+      const messages = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(messages) ? messages : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveChatCache() {
+    const key = chatCacheKey();
+    if (!key) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(state.chatMessages.slice(0, 30)));
+    } catch {
+      state.chatError = 'Chat history could not be cached on this device.';
+    }
+  }
+
+  async function fetchChatData() {
+    state.chatMessages = readChatCache();
+    state.chatError = '';
+    try {
+      const messages = await Api.get('/chat/messages?size=30');
+      state.chatMessages = Array.isArray(messages) ? messages : [];
+      saveChatCache();
+    } catch (ex) {
+      state.chatError = fmtErr(ex);
+    }
+    if (state.chatConnected) await refreshChatOnline();
+  }
+
+  async function refreshChatOnline() {
+    try {
+      const result = await Api.get('/chat/online');
+      state.chatOnlineUsers = Array.isArray(result.online) ? result.online : [];
+    } catch (ex) {
+      state.chatError = fmtErr(ex);
+    }
+    if (currentPage() === 'chat' && Api.isLoggedIn()) draw('chat');
+  }
+
   async function loadPage(v) {
     state.loading = true;
     state.error = '';
@@ -325,6 +405,7 @@
     if (v === 'home') await fetchHomeData();
     else if (v === 'routine') await fetchRoutineData();
     else if (v === 'notices') await fetchNoticesData();
+    else if (v === 'chat') await fetchChatData();
     else if (v === 'assignments' && !state.subjects.length) {
       try { state.subjects = (await Api.get('/subjects')) || []; } catch { /* ignore */ }
     }
@@ -343,6 +424,8 @@
   function render() {
     renderSession();
     if (!Api.isLoggedIn()) {
+      ChatSocket.stop();
+      ChatSocket.setChatActive(false);
       activePage = null;
       $('#nav').innerHTML = '';
       $('#view').innerHTML = views.auth();
@@ -351,6 +434,8 @@
     }
     state.role = primaryRole(Api.user());
     const v = currentPage();
+    ChatSocket.start();
+    ChatSocket.setChatActive(v === 'chat');
     if (v !== activePage) {
       activePage = v;
       state.error = '';
@@ -609,8 +694,38 @@
     }
     if (v === 'forms') document.querySelectorAll('[data-form]').forEach(e => e.onclick = () => { const f = D.forms.find(x => x.id == e.dataset.form); f.done = !f.done; draw('forms'); });
     if (v === 'chat') {
-      const send = () => { const i = $('#ci'); if (!i.value.trim()) return; D.chat.push({ u: 'You', t: i.value, me: true }); draw('chat'); };
-      on('#send', send); $('#ci').onkeydown = e => e.key === 'Enter' && send();
+      const form = $('#chatForm');
+      form.onsubmit = e => {
+        e.preventDefault();
+        const input = $('#ci');
+        const content = input.value.trim();
+        if (!content) return;
+        if (!navigator.onLine) {
+          state.chatError = 'Chat unavailable offline.';
+          draw('chat');
+          return;
+        }
+        if (!ChatSocket.send(content)) {
+          state.chatError = 'Chat is reconnecting. Please try again.';
+          draw('chat');
+          return;
+        }
+        state.chatError = '';
+        input.value = '';
+      };
+      document.querySelectorAll('[data-chat-delete]').forEach(button => {
+        button.onclick = async () => {
+          state.chatError = '';
+          try {
+            await Api.del(`/chat/messages/${button.dataset.chatDelete}`);
+            state.chatMessages = state.chatMessages.filter(m => String(m.id) !== button.dataset.chatDelete);
+            saveChatCache();
+          } catch (ex) {
+            state.chatError = fmtErr(ex);
+          }
+          draw('chat');
+        };
+      });
     }
     if (v === 'assistant') bindAssistant(on);
   }
@@ -653,13 +768,60 @@
     render();
   };
   addEventListener('api:unauthorized', () => { state.edit = false; render(); });
+  addEventListener('chat:connection', event => {
+    state.chatConnected = event.detail.connected;
+    state.chatConnectionError = event.detail.error || '';
+    if (state.chatConnected) refreshChatOnline();
+    if (currentPage() === 'chat' && Api.isLoggedIn()) draw('chat');
+  });
+  addEventListener('chat:error', event => {
+    state.chatError = event.detail.message || 'A chat error occurred.';
+    if (currentPage() === 'chat' && Api.isLoggedIn()) draw('chat');
+  });
+  addEventListener('chat:presence', event => {
+    state.chatOnlineUsers = event.detail;
+    if (currentPage() === 'chat' && Api.isLoggedIn()) draw('chat');
+  });
+  addEventListener('chat:message', event => {
+    const message = event.detail;
+    if (message.type === 'DELETED') {
+      state.chatMessages = state.chatMessages.filter(item => String(item.id) !== String(message.id));
+    } else if (message.id !== undefined) {
+      state.chatMessages = [message, ...state.chatMessages.filter(item => String(item.id) !== String(message.id))]
+        .slice(0, 30);
+    }
+    saveChatCache();
+    if (currentPage() === 'chat' && Api.isLoggedIn()) draw('chat');
+  });
+  addEventListener('chat:notification', event => {
+    const notice = event.detail;
+    const toast = $('#toast');
+    const type = String(notice.type || 'update').toLowerCase();
+    toast.textContent = `New ${type}: ${notice.title || 'Class content published'}`;
+    toast.hidden = false;
+    clearTimeout(toast.hideTimer);
+    toast.hideTimer = setTimeout(() => { toast.hidden = true; }, 5000);
+  });
+  addEventListener('chat:error', event => {
+    state.chatError = event.detail.message;
+    if (currentPage() === 'chat' && Api.isLoggedIn()) draw('chat');
+  });
   addEventListener('api:synced', () => {
     const v = currentPage();
     if (Api.isLoggedIn() && (v === 'routine' || v === 'notices' || v === 'home')) loadPage(v);
   });
   addEventListener('hashchange', render);
   const net = () => { const n = $('#net'); n.textContent = navigator.onLine ? 'Online' : 'Offline'; n.className = 'pill ' + (navigator.onLine ? 'ok' : 'off'); };
-  addEventListener('online', net); addEventListener('offline', net); net();
+  addEventListener('online', () => {
+    net();
+    ChatSocket.start();
+    if (Api.isLoggedIn() && currentPage() === 'chat') loadPage('chat');
+  });
+  addEventListener('offline', () => {
+    net();
+    if (Api.isLoggedIn() && currentPage() === 'chat') draw('chat');
+  });
+  net();
   let dp; addEventListener('beforeinstallprompt', e => { e.preventDefault(); dp = e; $('#install').hidden = false; });
   $('#install').onclick = async () => { dp.prompt(); await dp.userChoice; $('#install').hidden = true; };
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

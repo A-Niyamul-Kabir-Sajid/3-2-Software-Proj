@@ -35,6 +35,16 @@ th{font-size:.75rem;color:var(--mut);text-transform:uppercase;font-weight:500;te
 td{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;font-size:.82rem;min-width:110px;vertical-align:top}
 td b{display:block;font-weight:600}td span{color:var(--mut)}td[contenteditable=true]{outline:1px dashed #ff8a1f}
 .chat{display:flex;flex-direction:column;gap:10px;height:52vh;overflow:auto;padding:16px}
+.chat-toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;color:var(--mut);font-size:.82rem}
+.chat-message{display:flex;align-items:flex-start;gap:10px;max-width:85%}
+.chat-message.me{align-self:flex-end;flex-direction:row-reverse}
+.chat-message .msg{max-width:100%;overflow-wrap:anywhere}
+.chat-message-meta{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:.68rem}
+.chat-message-meta .btn{padding:2px 8px}
+.chat-offline{color:#ffb020;font-size:.82rem;margin:8px 0}
+.toast{position:fixed;right:20px;bottom:20px;z-index:10;max-width:min(420px,calc(100vw - 40px));padding:14px 18px;
+background:#28110a;border:1px solid #ff8a1f;border-radius:14px;box-shadow:0 12px 40px #0008;color:var(--txt)}
+.toast[hidden]{display:none}
 .msg{max-width:72%;padding:10px 14px;border-radius:16px;background:var(--card);border:1px solid var(--line);font-size:.9rem}
 .msg small{display:block;color:var(--mut);font-size:.7rem;margin-bottom:2px}
 .msg.me{align-self:flex-end;background:var(--g);border:0}.msg.me small{color:#ffe}

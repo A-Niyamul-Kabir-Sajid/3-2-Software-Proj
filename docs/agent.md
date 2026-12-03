@@ -59,7 +59,7 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E1 | Security, Users & Platform Core | Dev1 | `feature/E1-security-core` | In review |
 | E2 | Routine & Notices | Dev2 | `feature/E2-routine-notices` | Done |
 | E3 | Assignments, Forms, Comments & Uploads | Dev2 | `feature/E3-assignments` | In progress |
-| E4 | Group Chat & Notifications | Dev3 | `feature/E4-chat` | Not done |
+| E4 | Group Chat & Notifications | Dev3 | `feature/E4-chat` | In progress |
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Not done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
 | E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
@@ -68,8 +68,8 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 42 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 28 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 57 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 31 |
 
 ## 6. Notes / decisions log
 - Roles are `ADMIN`, `CR`, `TEACHER`, `STUDENT`, the guideline's ADMIN/SELLER/BUYER adapted to the class domain.
@@ -81,3 +81,4 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 - E1: shared test helpers `@IntegrationTest` and `TestAuthHelper` (`src/test/java/edu/kuet/classsync/support/`) are to be reused by every later epic.
 - E2: Subject delete checks `routine_slots` usage (the `assignments` check will be added in E3); `RoutineController` mutations/undo require `ROLE_CR`; `NoticeController` PUT/DELETE allow `CR`, `TEACHER`, or `ADMIN` with author-or-ADMIN ownership enforced in `NoticeService`.
 - E4-S1/S2/S3: Chat uses JWT-authenticated STOMP `/ws`, the `ClassChatRoom` mediator, persisted history, soft deletion, and REST routes under `/api/v1/chat`.
+- E4-S4/S5: Notice creation and assignment publishing emit post-commit events to `/topic/notifications`; the PWA uses pinned SockJS/STOMP clients and per-user offline chat history.

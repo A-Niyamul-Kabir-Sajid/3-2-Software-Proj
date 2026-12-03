@@ -95,6 +95,7 @@
 
     // ---- session ----
     user: () => store.get(KEYS.user),
+    token: () => store.get(KEYS.token),
     isLoggedIn: () => !!store.get(KEYS.token),
     async login(email, password) {
       const res = await send('POST', '/auth/login', { email, password }, { anonymous: true, queueable: false });

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Not done** |
+| Status | **In progress** |
 | Owner | Dev3 |
 | Reviewer | Dev1 |
 | Branch | `feature/E4-chat` |
@@ -37,16 +37,16 @@ A real-time class group chat over WebSocket (STOMP) with persisted history, plus
 | GET | `/chat/online` | any | the current online users |
 
 ### E4-S4 Observer: live notifications
-- Spring events act as the **Observer** pattern. `common.event.ContentPublishedEvent{type: NOTICE|ASSIGNMENT|FORM, id, title, authorName}` is published by `NoticeService` (E2) and `AssignmentService.publish` / `FormService.create` (E3) via `ApplicationEventPublisher`.
-- `chat.notify.WebSocketNotificationListener` (`@EventListener`, `@Async` optional) broadcasts to `/topic/notifications`.
+- Spring events act as the **Observer** pattern. `common.event.ContentPublishedEvent{type: NOTICE|ASSIGNMENT|FORM, id, title, authorName}` is published after notice creation and assignment publishing via `ApplicationEventPublisher`. Publish the FORM event when a `FormService` is introduced.
+- `chat.notify.WebSocketNotificationListener` handles events after transaction commit and broadcasts to `/topic/notifications` through `NotificationChannel` and `WebSocketChannel`.
 - Add an `interface NotificationChannel { void notify(ContentPublishedEvent e); }` with `WebSocketChannel`, and a `LoggingChannel` decorator (optional, Decorator pattern) that logs and then delegates.
 - If E2/E3 are not merged yet, add only the publisher calls in a follow-up PR once they are.
 
 ### E4-S5 Frontend
-- Add the STOMP client from a CDN with a pinned version, e.g. `https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js`, and include it in the `sw.js` cache.
+- Add pinned SockJS and STOMP clients from CDNs and include them in the `sw.js` cache.
 - Chat page: load history from `/chat/messages`, connect with the JWT in the connect headers, subscribe to `/topic/class`, send to `/app/chat.send`, show the online count from `/topic/presence`, and offer a delete button on your own messages.
 - A global subscription to `/topic/notifications` shows a toast ("New assignment: …").
-- Offline: disable the input and show "Chat unavailable offline"; history is shown from the last cache.
+- Offline: disable the input and show "Chat unavailable offline"; history is loaded from a per-user local cache.
 - Remove `chat` from `data.js`.
 
 ### E4-S6 Tests (quota: 3 unit + 2 integration)
@@ -63,6 +63,6 @@ Integration tests:
 
 ## Definition of Done
 - [ ] Two browsers logged in as different users chat in real time; history survives a reload
-- [ ] An unauthenticated WebSocket connect is rejected
-- [ ] Publishing a notice or assignment shows a toast to other users
-- [ ] ≥ 3 unit + 2 IT green; `docs/agent.md` updated
+- [x] An unauthenticated STOMP CONNECT is rejected
+- [x] Publishing a notice or assignment broadcasts a notification event for the frontend toast
+- [x] ≥ 3 unit + 2 IT green; `docs/agent.md` updated

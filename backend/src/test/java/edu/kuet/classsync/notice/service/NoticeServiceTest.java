@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 
 import edu.kuet.classsync.auth.CurrentUserProvider;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
+import edu.kuet.classsync.common.event.ContentPublishedEvent;
+import edu.kuet.classsync.common.event.ContentPublishedEvent.ContentType;
 import edu.kuet.classsync.notice.dto.NoticeRequest;
 import edu.kuet.classsync.notice.dto.NoticeResponse;
 import edu.kuet.classsync.notice.entity.Notice;
@@ -22,12 +24,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 @ExtendWith(MockitoExtension.class)
 class NoticeServiceTest {
 
     @Mock NoticeRepository noticeRepository;
     @Mock CurrentUserProvider currentUser;
+    @Mock ApplicationEventPublisher eventPublisher;
     @InjectMocks NoticeService service;
 
     private static User user(long id, RoleName role) {
@@ -114,5 +118,7 @@ class NoticeServiceTest {
         assertThat(res.title()).isEqualTo("Exam");
         assertThat(res.pinned()).isTrue();
         assertThat(res.author().id()).isEqualTo(5L);
+        verify(eventPublisher).publishEvent(new ContentPublishedEvent(
+                ContentType.NOTICE, 22L, "Exam", "User 5"));
     }
 }

@@ -123,15 +123,15 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E3-S7 Frontend Assignments / Forms pages wired to the API
 - [ ] E3-S8 Tests: 6 unit + 3 integration
 
-### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **Not done**
+### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **In progress**
 
 > **Full spec:** [epics/E4-chat.md](epics/E4-chat.md)
 - [x] E4-S1 Entity `ChatMessage` (M:1 sender) and repository
 - [x] E4-S2 WebSocket/STOMP `/ws`, topic `/topic/class`, JWT auth on CONNECT, `ChatRoom` Mediator
 - [x] E4-S3 `ChatController` REST: `GET /chat/messages` (paginated history), `DELETE /chat/messages/{id}` (ADMIN/author)
-- [ ] E4-S4 Observer: publish an event when a notice or assignment is created, so the frontend gets a toast
-- [ ] E4-S5 Frontend chat page wired (live messages, history)
-- [ ] E4-S6 Tests: 3 unit + 2 integration
+- [x] E4-S4 Observer: publish an event when a notice or assignment is created, so the frontend gets a toast
+- [x] E4-S5 Frontend chat page wired (live messages, history)
+- [x] E4-S6 Tests: 3 unit + 2 integration
 
 ### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **Not done**
 

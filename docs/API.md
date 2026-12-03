@@ -86,6 +86,7 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 `ChatMessageResponse` = `{id,sender:{id,name,role},content,sentAt}`.
 
 ### Chat WebSocket (E4)
-- Connect to `/ws` using STOMP and send `Authorization: Bearer <jwt>` as a CONNECT native header. Invalid, expired, revoked, or missing tokens are rejected.
+- Connect to the SockJS endpoint `/ws` using STOMP and send `Authorization: Bearer <jwt>` as a CONNECT native header. Invalid, expired, revoked, or missing tokens are rejected.
 - Send chat payloads `{ "content": "..." }` to `/app/chat.send`; messages are broadcast to `/topic/class`.
 - Subscribe to `/topic/presence` for `{online:[{id,name}]}` updates. Deleted messages are broadcast to `/topic/class` as `{type:"DELETED",id}`.
+- Subscribe to `/topic/notifications` for `{type,id,title,authorName}` events when a notice is created or an assignment is published.
