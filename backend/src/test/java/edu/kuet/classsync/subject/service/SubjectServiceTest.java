@@ -7,6 +7,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import edu.kuet.classsync.assignment.repository.AssignmentRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
@@ -34,6 +35,7 @@ class SubjectServiceTest {
     @Mock SubjectRepository subjectRepository;
     @Mock UserRepository userRepository;
     @Mock RoutineSlotRepository routineSlotRepository;
+    @Mock AssignmentRepository assignmentRepository;
     @InjectMocks SubjectService service;
 
     private static User user(long id, RoleName role) {
@@ -89,6 +91,19 @@ class SubjectServiceTest {
         given(routineSlotRepository.existsBySubjectId(7L)).willReturn(true);
 
         assertThatThrownBy(() -> service.delete(7L))
+                .isInstanceOf(ConflictException.class);
+        verify(subjectRepository, never()).delete(any());
+    }
+
+    @Test
+    void delete_whenReferencedByAssignment_throwsConflict() {
+        Subject subject = new Subject("CSE 3201", "Software Eng", Set.of());
+        subject.setId(8L);
+        given(subjectRepository.findById(8L)).willReturn(Optional.of(subject));
+        given(routineSlotRepository.existsBySubjectId(8L)).willReturn(false);
+        given(assignmentRepository.existsBySubjectId(8L)).willReturn(true);
+
+        assertThatThrownBy(() -> service.delete(8L))
                 .isInstanceOf(ConflictException.class);
         verify(subjectRepository, never()).delete(any());
     }
