@@ -16,6 +16,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** Maps every exception to an {@link ApiError} JSON body. Stack traces are logged, never returned. */
@@ -63,6 +64,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
     ResponseEntity<ApiError> unreadable(Exception ex, HttpServletRequest req) {
         return respond(HttpStatus.BAD_REQUEST, "Malformed request", req);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiError> maxUploadSize(MaxUploadSizeExceededException ex, HttpServletRequest req) {
+        return respond(HttpStatus.BAD_REQUEST, "Uploaded file exceeds server limit", req);
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
