@@ -14,6 +14,8 @@ import edu.kuet.classsync.assignment.strategy.AssignmentSortRegistry;
 import edu.kuet.classsync.auth.CurrentUserProvider;
 import edu.kuet.classsync.comment.repository.CommentRepository;
 import edu.kuet.classsync.common.dto.PageResponse;
+import edu.kuet.classsync.common.event.ContentPublishedEvent;
+import edu.kuet.classsync.common.event.ContentPublishedEvent.ContentType;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
@@ -39,6 +41,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +56,7 @@ public class AssignmentService {
     private final AttachmentRepository attachmentRepository;
     private final CurrentUserProvider currentUser;
     private final AssignmentSortRegistry sortRegistry;
+    private final ApplicationEventPublisher eventPublisher;
 
     public AssignmentService(AssignmentRepository assignmentRepository,
                              SubmissionRepository submissionRepository,
@@ -60,7 +64,8 @@ public class AssignmentService {
                              SubjectRepository subjectRepository,
                              AttachmentRepository attachmentRepository,
                              CurrentUserProvider currentUser,
-                             AssignmentSortRegistry sortRegistry) {
+                             AssignmentSortRegistry sortRegistry,
+                             ApplicationEventPublisher eventPublisher) {
         this.assignmentRepository = assignmentRepository;
         this.submissionRepository = submissionRepository;
         this.commentRepository = commentRepository;
@@ -68,6 +73,7 @@ public class AssignmentService {
         this.attachmentRepository = attachmentRepository;
         this.currentUser = currentUser;
         this.sortRegistry = sortRegistry;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -156,6 +162,8 @@ public class AssignmentService {
         Assignment assignment = findAssignment(id);
         requireAuthor(assignment, actor);
         AssignmentStateFactory.of(assignment.getStatus()).publish(assignment);
+        eventPublisher.publishEvent(new ContentPublishedEvent(
+                ContentType.ASSIGNMENT, assignment.getId(), assignment.getTitle(), actor.getName()));
         long completedCount = submissionRepository.countByAssignmentId(id);
         return AssignmentMapper.toResponse(assignment, false, completedCount);
     }

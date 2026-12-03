@@ -18,6 +18,8 @@ import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.common.event.ContentPublishedEvent;
+import edu.kuet.classsync.common.event.ContentPublishedEvent.ContentType;
 import edu.kuet.classsync.subject.entity.Subject;
 import edu.kuet.classsync.subject.repository.SubjectRepository;
 import edu.kuet.classsync.upload.repository.AttachmentRepository;
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 @ExtendWith(MockitoExtension.class)
 class AssignmentServiceTest {
@@ -42,6 +45,7 @@ class AssignmentServiceTest {
     @Mock AttachmentRepository attachmentRepository;
     @Mock CurrentUserProvider currentUser;
     @Mock AssignmentSortRegistry sortRegistry;
+    @Mock ApplicationEventPublisher eventPublisher;
     @InjectMocks AssignmentService service;
 
     private static User user(long id, RoleName role) {
@@ -121,5 +125,19 @@ class AssignmentServiceTest {
 
         assertThatThrownBy(() -> service.get(13L))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void publish_emitsContentPublishedEvent() {
+        User teacher = user(1L, RoleName.TEACHER);
+        Assignment draft = assignment(14L, AssignmentStatus.DRAFT, teacher);
+
+        given(currentUser.get()).willReturn(teacher);
+        given(assignmentRepository.findById(14L)).willReturn(Optional.of(draft));
+
+        service.publish(14L);
+
+        org.mockito.Mockito.verify(eventPublisher).publishEvent(new ContentPublishedEvent(
+                ContentType.ASSIGNMENT, 14L, "Lab Task", "User 1"));
     }
 }

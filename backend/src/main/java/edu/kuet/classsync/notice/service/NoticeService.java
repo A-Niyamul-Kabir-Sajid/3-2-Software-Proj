@@ -2,6 +2,8 @@ package edu.kuet.classsync.notice.service;
 
 import edu.kuet.classsync.auth.CurrentUserProvider;
 import edu.kuet.classsync.common.dto.PageResponse;
+import edu.kuet.classsync.common.event.ContentPublishedEvent;
+import edu.kuet.classsync.common.event.ContentPublishedEvent.ContentType;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
 import edu.kuet.classsync.notice.dto.NoticeRequest;
@@ -18,6 +20,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Sort.Order;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,10 +35,13 @@ public class NoticeService {
 
     private final NoticeRepository noticeRepository;
     private final CurrentUserProvider currentUser;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public NoticeService(NoticeRepository noticeRepository, CurrentUserProvider currentUser) {
+    public NoticeService(NoticeRepository noticeRepository, CurrentUserProvider currentUser,
+                         ApplicationEventPublisher eventPublisher) {
         this.noticeRepository = noticeRepository;
         this.currentUser = currentUser;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -60,6 +66,8 @@ public class NoticeService {
                 normalizeBody(request.body()),
                 request.pinned(),
                 author));
+        eventPublisher.publishEvent(new ContentPublishedEvent(
+                ContentType.NOTICE, saved.getId(), saved.getTitle(), author.getName()));
         return NoticeMapper.toResponse(saved);
     }
 
