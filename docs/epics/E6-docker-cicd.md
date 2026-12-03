@@ -67,7 +67,8 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       CORS_ALLOWED_ORIGIN: ${CORS_ALLOWED_ORIGIN}
-      LLM_API_KEY: ${LLM_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
     ports: ["8080:8080"]
     volumes: [uploads:/app/uploads]
   frontend:
@@ -94,7 +95,7 @@ Keep the job `build-and-test` (its name is referenced by branch protection). Add
    - Branch `main`
    - **Auto-Deploy: Off**, because the deploy is triggered by GitHub Actions only after tests pass
    - Health check path: `/api/v1/health`
-   - Env vars: `SPRING_PROFILES_ACTIVE=prod`, `DB_URL=jdbc:postgresql://<host>:5432/<db>`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` (generate it), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ALLOWED_ORIGIN=https://<frontend>.onrender.com`, `LLM_API_KEY` (optional). Render sets `PORT`, and `server.port=${PORT:8080}` handles it.
+   - Env vars: `SPRING_PROFILES_ACTIVE=prod`, `DB_URL=jdbc:postgresql://<host>:5432/<db>`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` (generate it), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ALLOWED_ORIGIN=https://<frontend>.onrender.com`, `GEMINI_API_KEY` (optional, a Google AI Studio key for the E5 assistant), `GEMINI_MODEL` (optional). Render sets `PORT`, and `server.port=${PORT:8080}` handles it.
 3. Create a **Static Site** for `frontend/` (publish dir `frontend`, no build command). Set `config.js` `API_BASE` to the backend URL. The simplest approach is a `frontend/js/config.js` that picks the URL by `location.hostname`.
 4. In Render Web Service → Settings → **Deploy Hook**, copy the URL. Add it in GitHub → Settings → Secrets and variables → Actions as **`RENDER_DEPLOY_HOOK_URL`**. Do the same for the static site (`RENDER_FRONTEND_DEPLOY_HOOK_URL`).
 5. Add `render.yaml` (Blueprint) at the repo root describing both services, as documentation and infrastructure-as-code.
