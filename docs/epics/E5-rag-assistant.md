@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Not done** |
+| Status | **In progress** |
 | Owner | Dev3 |
 | Reviewer | Dev1 |
 | Branch | `feature/E5-rag-assistant` |
@@ -27,11 +27,13 @@ Students may only ask questions; action prompts from a student get the answer "O
 - `FallbackLlmClient`: used when `LLM_API_KEY` is empty. It returns a template answer built from the top retrieved documents ("Here is what I found: …").
 - Selected via `@ConditionalOnProperty` / a config bean.
 - Timeouts: connect 5 s, read 20 s. Provider errors throw a new `common.exception.ServiceUnavailableException("Assistant temporarily unavailable")`, which `GlobalExceptionHandler` maps to **503**.
+- Implementation uses Gemini `generateContent`; `.env.example` documents the optional `LLM_API_KEY`, `LLM_MODEL`, and `LLM_BASE_URL`.
 
 ### E5-S2 Retrieval
 - `rag.retrieval.Document{sourceType: NOTICE|ASSIGNMENT|ROUTINE, sourceId, title, text}`.
 - `DocumentCollector` builds documents from the DB on demand: each notice, each PUBLISHED assignment (with subject and due date), and one document per routine day.
 - `Retriever` interface with `List<ScoredDocument> top(String query, int k)`. Implement `KeywordRetriever` (lower-case tokenising, stop-word removal, TF-IDF-like scoring). This is simple, deterministic and needs no vector DB. The interface leaves room for an embedding retriever later.
+- `DocumentCollector` reads notices, published assignments, and routine days from their repositories on demand; no stale secondary index is maintained.
 
 ### E5-S3 Ask (Facade)
 **Facade**: `RagFacade.ask(User user, String prompt)` hides intent detection, retrieval, prompt building, the LLM call and response mapping.
@@ -52,6 +54,7 @@ Students may only ask questions; action prompts from a student get the answer "O
   "sources": [{"type":"NOTICE","id":3,"title":"Quiz postponed"}],
   "action": { "id": 7, "summary": "Move CSE 3201 on SUNDAY 08:00 → 10:00", "before": {...}, "after": {...} } }
 ```
+The implemented E5-S3 ask endpoint is available to authenticated users and returns `ANSWER` replies with citations; action intent parsing and action endpoints are E5-S4.
 
 ### E5-S4 Actions: Command + State
 **Intent parsing** (`rag.intent.IntentParser`): a rule-based parser first (regex for "move/shift/change … <subject code> … <day> … to <time>" and "post notice …"). If an LLM is configured, it may ask the LLM to return JSON `{intent, subjectCode, day, fromTime, toTime, title, body}`, then validate that JSON strictly.

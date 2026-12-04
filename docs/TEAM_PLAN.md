@@ -133,12 +133,12 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E4-S5 Frontend chat page wired (live messages, history)
 - [ ] E4-S6 Tests: 3 unit + 2 integration
 
-### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **Not done**
+### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **In progress**
 
 > **Full spec:** [epics/E5-rag-assistant.md](epics/E5-rag-assistant.md)
-- [ ] E5-S1 `LlmClientAdapter` interface + one provider implementation (API key from env) + a fake for tests
-- [ ] E5-S2 Retrieval: index notices / routine / assignments (in-memory cosine similarity, or keyword fallback)
-- [ ] E5-S3 `RagFacade.ask(prompt)` and `POST /api/v1/assistant/ask` (answer + sources)
+- [x] E5-S1 `LlmClient` interface, Gemini adapter, no-key fallback and fake for tests
+- [x] E5-S2 On-demand keyword retrieval over notices, published assignments and routine
+- [x] E5-S3 `RagFacade.ask(prompt)` and authenticated `POST /api/v1/assistant/ask` (answer + sources)
 - [ ] E5-S4 Action flow: prompt → `Command` (e.g. `UpdateRoutineSlotCommand`) → pending → `POST /assistant/confirm/{id}` executes (CR/TEACHER only); unclear prompts return clarifying questions
 - [ ] E5-S5 Frontend assistant page with a Confirm/Cancel card
 - [ ] E5-S6 Tests: 5 unit + 2 integration

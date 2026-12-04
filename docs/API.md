@@ -126,3 +126,11 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 `FormSubmissionResponse` = `{formId, student:{id, name}, submittedAt}`.
 
 <!-- E4: Chat · E5: Assistant -->
+
+## Assistant (E5)
+
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/assistant/ask | authenticated | `{"prompt":"When is the quiz?"}` | 200 `AssistantReply` with answer text and retrieved source citations | 400 (blank/long prompt), 401, 503 (configured LLM unavailable) |
+
+`AssistantReply` = `{type:"ANSWER", message, sources:[{type,id,title}], action:null}`. When `LLM_API_KEY` is blank, the assistant returns a deterministic fallback answer assembled from matching class documents. Gemini uses `LLM_MODEL` and `LLM_BASE_URL`; optional values are listed in `.env.example`.
