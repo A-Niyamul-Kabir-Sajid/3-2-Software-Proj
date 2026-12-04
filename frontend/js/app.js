@@ -11,23 +11,40 @@
   const primaryRole = u => (u && ROLE_ORDER.find(r => (u.roles || []).includes(r))) || 'STUDENT';
   const hasRole = r => !!((Api.user() && Api.user().roles) || []).includes(r);
   const isCr = () => hasRole('CR');
+  const isStudentOnly = () => !hasRole('TEACHER') && !hasRole('CR') && !hasRole('ADMIN');
   const canManageSubjects = () => hasRole('CR') || hasRole('ADMIN');
-  const canPostNotice = () => hasRole('CR') || hasRole('TEACHER');
-  const canModifyNotice = n => {
+  const canPostContent = () => hasRole('CR') || hasRole('TEACHER');
+  const canModifyItem = item => {
     const u = Api.user();
-    return !!u && (hasRole('ADMIN') || (n.author && n.author.id === u.id));
+    return !!u && (hasRole('ADMIN') || (item.author && item.author.id === u.id));
   };
+  const isAuthor = item => {
+    const u = Api.user();
+    return !!u && item.author && item.author.id === u.id;
+  };
+
+  const defaultStatusTab = () => (isStudentOnly() ? 'pending' : 'all');
 
   const state = {
     role: primaryRole(Api.user()),
-    tag: null,
     edit: false,
     editSlotId: null,
     editNoticeId: null,
+    editFormId: null,
     noticeQuery: '',
+    asgSubjectId: '',
+    asgStatus: defaultStatusTab(),
+    asgSort: 'due',
+    formStatus: defaultStatusTab(),
     routine: null,
     subjects: [],
     noticesPage: null,
+    assignmentsPage: null,
+    formsPage: null,
+    pendingAsgCount: null,
+    openFormCount: null,
+    openCommentsId: null,
+    commentsByAsg: {},
     loading: false,
     error: '',
     statusMsg: '',
@@ -35,11 +52,34 @@
   };
 
   const canEdit = () => state.role !== 'STUDENT';
-  const canTeach = () => state.role === 'TEACHER';
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtErr = ex => (ex && ex.fieldErrors && ex.fieldErrors.length)
     ? ex.fieldErrors.map(fe => `${fe.field}: ${fe.message}`).join(' · ')
     : ((ex && ex.message) || 'Something went wrong');
+
+  const safeUrl = u => {
+    if (!u) return null;
+    try {
+      const parsed = new URL(String(u).trim());
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : null;
+    } catch { return null; }
+  };
+
+  const toIsoInstant = localVal => {
+    if (!localVal) return null;
+    const d = new Date(localVal);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+
+  const toLocalInput = isoVal => {
+    if (!isoVal) return '';
+    const d = new Date(isoVal);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const fmtDateTime = isoVal => isoVal ? new Date(isoVal).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No deadline';
 
   const msg = m => `<div class="msg ${m.me ? 'me' : ''} ${m.ai ? 'ai' : ''}"><small>${esc(m.u)}</small>${esc(m.t)}</div>`;
 
@@ -54,7 +94,7 @@
       <p>${esc(n.body || '')}</p>
       <div class="meta">
         <span>${esc(authorName)}${date ? ' · ' + esc(date) : ''}</span>
-        ${showActions && canModifyNotice(n)
+        ${showActions && canModifyItem(n)
           ? `<span class="row" style="margin:0"><button class="btn sm ghost" data-edit-notice="${n.id}">Edit</button><button class="btn sm danger" data-del-notice="${n.id}">Delete</button></span>`
           : ''}
       </div>
@@ -140,6 +180,84 @@
     </div>`;
   }
 
+  function renderAssignmentComments(assignmentId) {
+    const list = state.commentsByAsg[assignmentId];
+    const itemsHtml = list === undefined
+      ? '<p class="sub" style="margin:8px 0">Loading comments…</p>'
+      : (list.length
+        ? list.map(c => `<div class="comment-row">
+            <div class="comment ${c.visibility === 'TEACHER_ONLY' ? 'priv' : ''}">
+              <strong>${esc(c.author ? c.author.name : 'User')}:</strong> ${esc(c.text)}
+            </div>
+            ${canModifyItem(c) ? `<button class="btn xs danger" type="button" data-del-comment="${c.id}" data-asg-id="${assignmentId}">✕</button>` : ''}
+          </div>`).join('')
+        : '<p style="font-size:.8rem;color:var(--mut);margin-top:8px">No comments yet.</p>');
+
+    return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+      ${itemsHtml}
+      <form class="comment-form" data-comment-form="${assignmentId}">
+        <input name="text" placeholder="Write a comment…" maxlength="1000" required>
+        <div class="comment-form-bar">
+          <select class="in" name="visibility">
+            <option value="PUBLIC">Public</option>
+            <option value="TEACHER_ONLY">Teacher only (private)</option>
+          </select>
+          <button class="btn sm" type="submit">Post</button>
+        </div>
+      </form>
+    </div>`;
+  }
+
+  function renderAssignmentCard(a) {
+    const statusClass = a.status === 'DRAFT' ? 'badge-draft' : (a.status === 'CLOSED' ? 'badge-closed' : 'on');
+    const safeLink = safeUrl(a.link);
+    const commentsOpen = String(state.openCommentsId) === String(a.id);
+
+    return `<div class="card ${a.completedByMe ? 'done' : ''}">
+      <div class="notice-head">
+        <h3>${esc(a.title)}</h3>
+        <span class="tag ${statusClass}" style="margin:0">${esc(a.status)}</span>
+      </div>
+      <div class="row-wrap" style="margin-top:4px">
+        <span class="tag on" style="margin:0">${esc(a.subject ? a.subject.code : '')}</span>
+        <span style="font-size:.78rem;color:var(--mut)">by ${esc(a.author ? a.author.name : 'Unknown')}</span>
+      </div>
+      ${a.description ? `<p style="margin-top:10px">${esc(a.description)}</p>` : ''}
+      <div class="row-wrap" style="margin-top:8px">
+        ${safeLink ? `<a class="btn sm ghost" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open link</a>` : ''}
+        ${a.attachment ? `<button class="btn sm ghost" type="button" data-dl-url="${esc(a.attachment.url)}" data-dl-name="${esc(a.attachment.name)}">📎 ${esc(a.attachment.name)}</button>` : ''}
+      </div>
+      <div class="meta">
+        <span>Due ${esc(fmtDateTime(a.dueAt))} · ${a.completedCount} done</span>
+      </div>
+      <div class="card-actions">
+        <button class="btn sm ghost" type="button" data-toggle-comments="${a.id}">${commentsOpen ? 'Hide comments' : 'Comments'}</button>
+        ${isStudentOnly() ? `<button class="btn sm ${a.completedByMe ? 'ghost' : ''}" type="button" data-complete-asg="${a.id}" data-done="${a.completedByMe ? '1' : '0'}" ${a.status === 'CLOSED' && !a.completedByMe ? 'disabled' : ''}>${a.completedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
+        ${isAuthor(a) && a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-publish-asg="${a.id}">Publish</button>` : ''}
+        ${isAuthor(a) && a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-close-asg="${a.id}">Close</button>` : ''}
+        ${canModifyItem(a) ? `<button class="btn sm danger" type="button" data-del-asg="${a.id}">Delete</button>` : ''}
+      </div>
+      ${commentsOpen ? renderAssignmentComments(a.id) : ''}
+    </div>`;
+  }
+
+  function renderFormCard(f) {
+    const safeLink = safeUrl(f.url);
+    return `<div class="card ${f.submittedByMe ? 'done' : ''}">
+      <h3>${esc(f.title)}</h3>
+      ${f.description ? `<p style="margin-top:6px">${esc(f.description)}</p>` : ''}
+      <div class="meta">
+        <span>Deadline: ${esc(fmtDateTime(f.deadline))}</span>
+        <span>${f.submittedCount} submitted</span>
+      </div>
+      <div class="card-actions">
+        ${safeLink ? `<a class="btn sm" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open form</a>` : ''}
+        ${isStudentOnly() ? `<button class="btn sm ghost" type="button" data-submit-form="${f.id}" data-submitted="${f.submittedByMe ? '1' : '0'}">${f.submittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
+        ${canModifyItem(f) ? `<button class="btn sm ghost" type="button" data-edit-form="${f.id}">Edit</button><button class="btn sm danger" type="button" data-del-form="${f.id}">Delete</button>` : ''}
+      </div>
+    </div>`;
+  }
+
   const views = {
     auth() {
       const reg = state.authMode === 'register';
@@ -161,8 +279,8 @@
       return `<h1>Your class,<br><em>in sync.</em></h1>
       <p class="sub">Routine, notices, assignments and forms in one installable app that works offline.</p>
       <div class="hero-grid">
-        <div class="card"><div class="stat">${D.assignments.filter(a => !a.done).length}</div><p>Pending assignments</p></div>
-        <div class="card"><div class="stat">${D.forms.filter(f => !f.done).length}</div><p>Open forms</p></div>
+        <div class="card"><div class="stat">${state.pendingAsgCount ?? '—'}</div><p>Pending assignments</p></div>
+        <div class="card"><div class="stat">${state.openFormCount ?? '—'}</div><p>Open forms</p></div>
         <div class="card"><div class="stat">${noticeCount}</div><p>Notices</p></div>
         <div class="card"><div class="stat">${state.subjects.length}</div><p>Subjects</p></div>
       </div>
@@ -223,7 +341,7 @@
         <button class="btn sm" type="submit">Search</button>
         ${state.noticeQuery ? '<button class="btn sm ghost" type="button" id="clearNoticeQuery">Clear</button>' : ''}
       </form>
-      ${(canPostNotice() || editing) ? `<form id="noticeForm" class="card stack" style="margin-bottom:18px">
+      ${(canPostContent() || editing) ? `<form id="noticeForm" class="card stack" style="margin-bottom:18px">
         <h3>${editing ? 'Edit notice' : 'Publish a notice'}</h3>
         <input id="nt" name="title" placeholder="Notice title" maxlength="150" value="${esc(editing ? editing.title : '')}" required>
         <textarea id="nb" name="body" rows="3" placeholder="Notice details (optional)" maxlength="5000">${esc(editing ? (editing.body || '') : '')}</textarea>
@@ -242,28 +360,99 @@
         : `<div class="grid" style="margin-top:18px">${notices.map(n => noticeCard(n, true)).join('') || '<p class="sub">No notices found.</p>'}</div>`}`;
     },
     assignments() {
-      const subjectNames = Array.from(new Set([
-        ...(state.subjects || []).map(s => s.code),
-        ...D.assignments.map(a => a.subject)
-      ]));
-      const list = D.assignments.filter(a => !state.tag || a.subject === state.tag);
-      const tags = `<span class="tag ${!state.tag ? 'on' : ''}" data-tag="">All</span>` +
-        subjectNames.map(s => `<span class="tag ${state.tag === s ? 'on' : ''}" data-tag="${esc(s)}">${esc(s)}</span>`).join('');
-      const card = a => `<div class="card ${a.done ? 'done' : ''}"><h3>${esc(a.title)}</h3>
-        <span class="tag on">${esc(a.subject)}</span><p style="margin-top:8px">${esc(a.link)} · by ${esc(a.by)}</p>
-        ${a.comments.filter(c => !c.priv || canTeach()).map(c => `<div class="comment ${c.priv ? 'priv' : ''}">${esc(c.t)}</div>`).join('')}
-        <div class="row"><input data-c="${a.id}" placeholder="Comment…"><select class="in" data-v="${a.id}" style="flex:0 0 auto"><option value="0">Public</option>${canTeach() ? '<option value="1">Teacher only</option>' : ''}</select><button class="btn sm" data-cm="${a.id}">Post</button></div>
-        <div class="meta"><span>Due ${esc(a.due)}</span><button class="btn sm ghost" data-done="${a.id}">${a.done ? 'Mark pending' : 'Mark complete'}</button></div></div>`;
-      const pend = list.filter(a => !a.done), done = list.filter(a => a.done);
-      return `<h1>Assign<em>ments</em></h1><p class="sub">Tagged by subject so you can sort and organise.</p>
-      ${canEdit() ? `<div class="card" style="margin-bottom:18px"><h3>New assignment (${esc(state.role)})</h3><div class="row"><input id="at" placeholder="Title"><input id="al" placeholder="Link or document name"><select class="in" id="as" style="flex:0 0 auto">${subjectNames.map(s => `<option>${esc(s)}</option>`).join('')}</select><button class="btn" id="addAsg">Add</button></div></div>` : ''}
-      <div>${tags}</div><h2>Pending</h2><div class="grid">${pend.map(card).join('') || '<p class="sub">Nothing pending 🎉</p>'}</div>
-      <h2>Completed</h2><div class="grid">${done.map(card).join('') || '<p class="sub">None yet</p>'}</div>`;
+      const subjects = state.subjects || [];
+      const list = (state.assignmentsPage && state.assignmentsPage.content) || [];
+      const subjectChips = `<span class="tag ${!state.asgSubjectId ? 'on' : ''}" data-asg-subj="">All</span>` +
+        subjects.map(s => `<span class="tag ${String(state.asgSubjectId) === String(s.id) ? 'on' : ''}" data-asg-subj="${s.id}">${esc(s.code)}</span>`).join('');
+
+      const statusTabs = ['pending', 'completed', 'all'].map(st =>
+        `<button class="btn sm ${state.asgStatus === st ? '' : 'ghost'}" type="button" data-asg-status="${st}">${st[0].toUpperCase() + st.slice(1)}</button>`
+      ).join('');
+
+      return `<h1>Assign<em>ments</em></h1>
+      <p class="sub">Tagged by subject with file attachments, completion tracking and comments.</p>
+      ${canPostContent() ? `<form id="asgForm" class="card stack" style="margin-bottom:18px">
+        <h3>New assignment (${esc(state.role)})</h3>
+        <div class="row-wrap">
+          <div class="field-col">
+            <label for="asgTitle">Title</label>
+            <input id="asgTitle" name="title" placeholder="Assignment title" maxlength="150" required>
+          </div>
+          <div class="field-col">
+            <label for="asgSubject">Subject</label>
+            <select id="asgSubject" name="subjectId" class="in" required>
+              ${subjects.length ? subjects.map(s => `<option value="${s.id}">${esc(s.code)} — ${esc(s.title)}</option>`).join('') : '<option value="">Create a subject in Routine first</option>'}
+            </select>
+          </div>
+          <div class="field-col">
+            <label for="asgDue">Due date</label>
+            <input id="asgDue" name="dueAt" type="datetime-local">
+          </div>
+        </div>
+        <textarea name="description" rows="2" placeholder="Instructions (optional)" maxlength="5000"></textarea>
+        <div class="row-wrap">
+          <input name="link" type="url" placeholder="External link (optional, https://...)" maxlength="500">
+          <input id="asgFile" name="file" type="file" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg,.zip">
+        </div>
+        <div class="row-wrap">
+          <button class="btn" type="submit" ${subjects.length ? '' : 'disabled'}>Create draft</button>
+        </div>
+      </form>` : ''}
+      ${state.error ? `<p class="err" role="alert">${esc(state.error)}</p>` : ''}
+      ${state.statusMsg ? `<p class="ok-msg">${esc(state.statusMsg)}</p>` : ''}
+      <div class="row-wrap" style="justify-content:space-between;margin-bottom:10px">
+        <div class="row-wrap">${statusTabs}</div>
+        <div class="row-wrap">
+          <label for="asgSort" style="font-size:.82rem;color:var(--mut)">Sort:</label>
+          <select id="asgSort" class="pill">
+            <option value="due" ${state.asgSort === 'due' ? 'selected' : ''}>Due date</option>
+            <option value="newest" ${state.asgSort === 'newest' ? 'selected' : ''}>Newest</option>
+            <option value="subject" ${state.asgSort === 'subject' ? 'selected' : ''}>Subject</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-bottom:18px">${subjectChips}</div>
+      ${state.loading && !state.assignmentsPage
+        ? '<p class="sub">Loading assignments…</p>'
+        : `<div class="grid">${list.map(renderAssignmentCard).join('') || '<p class="sub">No assignments match this filter.</p>'}</div>`}`;
     },
     forms() {
-      return `<h1>Forms</h1><p class="sub">Fill-ups and registrations posted by CR.</p><div class="grid">
-      ${D.forms.map(f => `<div class="card ${f.done ? 'done' : ''}"><h3>${esc(f.title)}</h3><div class="meta"><span>Due ${esc(f.due)}</span>
-      <button class="btn sm ghost" data-form="${f.id}">${f.done ? 'Done' : 'Mark filled'}</button></div></div>`).join('')}</div>`;
+      const forms = (state.formsPage && state.formsPage.content) || [];
+      const editing = state.editFormId ? forms.find(f => String(f.id) === String(state.editFormId)) : null;
+      const statusTabs = ['pending', 'completed', 'all'].map(st =>
+        `<button class="btn sm ${state.formStatus === st ? '' : 'ghost'}" type="button" data-form-status="${st}">${st[0].toUpperCase() + st.slice(1)}</button>`
+      ).join('');
+
+      return `<h1>Forms</h1>
+      <p class="sub">Fill-ups and registrations posted by CR and teachers.</p>
+      ${(canPostContent() || editing) ? `<form id="classFormForm" class="card stack" style="margin-bottom:18px">
+        <h3>${editing ? 'Edit form' : 'New form'}</h3>
+        <div class="row-wrap">
+          <div class="field-col">
+            <label for="formTitle">Title</label>
+            <input id="formTitle" name="title" placeholder="Form title" maxlength="150" value="${esc(editing ? editing.title : '')}" required>
+          </div>
+          <div class="field-col">
+            <label for="formUrl">Form URL</label>
+            <input id="formUrl" name="url" type="url" placeholder="https://forms.gle/..." maxlength="500" value="${esc(editing ? editing.url : '')}" required>
+          </div>
+          <div class="field-col">
+            <label for="formDeadline">Deadline</label>
+            <input id="formDeadline" name="deadline" type="datetime-local" value="${esc(editing ? toLocalInput(editing.deadline) : '')}">
+          </div>
+        </div>
+        <textarea name="description" rows="2" placeholder="Description (optional)" maxlength="5000">${esc(editing ? (editing.description || '') : '')}</textarea>
+        <div class="row-wrap">
+          ${editing ? '<button class="btn ghost sm" type="button" id="cancelFormEdit">Cancel</button>' : ''}
+          <button class="btn" type="submit">${editing ? 'Save form' : 'Create form'}</button>
+        </div>
+      </form>` : ''}
+      ${state.error ? `<p class="err" role="alert">${esc(state.error)}</p>` : ''}
+      ${state.statusMsg ? `<p class="ok-msg">${esc(state.statusMsg)}</p>` : ''}
+      <div class="row-wrap" style="margin-bottom:16px">${statusTabs}</div>
+      ${state.loading && !state.formsPage
+        ? '<p class="sub">Loading forms…</p>'
+        : `<div class="grid">${forms.map(renderFormCard).join('') || '<p class="sub">No forms found.</p>'}</div>`}`;
     },
     chat() {
       return `<h1>Group <em>chat</em></h1><p class="sub">Real-time class room (mock data for now).</p>
@@ -291,12 +480,16 @@
   }
 
   async function fetchHomeData() {
-    const [noticesRes, subjectsRes] = await Promise.allSettled([
+    const [noticesRes, subjectsRes, asgRes, formRes] = await Promise.allSettled([
       Api.get('/notices?page=0&size=4'),
-      Api.get('/subjects')
+      Api.get('/subjects'),
+      Api.get('/assignments?status=pending&page=0&size=1'),
+      Api.get('/forms?status=pending&page=0&size=1')
     ]);
     if (noticesRes.status === 'fulfilled') state.noticesPage = noticesRes.value;
     if (subjectsRes.status === 'fulfilled') state.subjects = subjectsRes.value || [];
+    if (asgRes.status === 'fulfilled' && asgRes.value) state.pendingAsgCount = asgRes.value.totalElements;
+    if (formRes.status === 'fulfilled' && formRes.value) state.openFormCount = formRes.value.totalElements;
   }
 
   async function fetchRoutineData() {
@@ -318,6 +511,38 @@
     }
   }
 
+  async function fetchAssignmentsData() {
+    const params = new URLSearchParams({ page: '0', size: '50', sort: state.asgSort });
+    if (state.asgSubjectId) params.set('subjectId', state.asgSubjectId);
+    if (state.asgStatus && state.asgStatus !== 'all') params.set('status', state.asgStatus);
+
+    const [asgRes, subjectsRes] = await Promise.allSettled([
+      Api.get(`/assignments?${params.toString()}`),
+      Api.get('/subjects')
+    ]);
+    if (asgRes.status === 'fulfilled') state.assignmentsPage = asgRes.value;
+    else state.error = fmtErr(asgRes.reason);
+    if (subjectsRes.status === 'fulfilled') state.subjects = subjectsRes.value || [];
+  }
+
+  async function fetchComments(assignmentId) {
+    try {
+      state.commentsByAsg[assignmentId] = await Api.get(`/assignments/${assignmentId}/comments`);
+    } catch (ex) {
+      state.error = fmtErr(ex);
+    }
+  }
+
+  async function fetchFormsData() {
+    const params = new URLSearchParams({ page: '0', size: '50' });
+    if (state.formStatus && state.formStatus !== 'all') params.set('status', state.formStatus);
+    try {
+      state.formsPage = await Api.get(`/forms?${params.toString()}`);
+    } catch (ex) {
+      state.error = fmtErr(ex);
+    }
+  }
+
   async function loadPage(v) {
     state.loading = true;
     state.error = '';
@@ -325,9 +550,8 @@
     if (v === 'home') await fetchHomeData();
     else if (v === 'routine') await fetchRoutineData();
     else if (v === 'notices') await fetchNoticesData();
-    else if (v === 'assignments' && !state.subjects.length) {
-      try { state.subjects = (await Api.get('/subjects')) || []; } catch { /* ignore */ }
-    }
+    else if (v === 'assignments') await fetchAssignmentsData();
+    else if (v === 'forms') await fetchFormsData();
     state.loading = false;
     if (currentPage() === v && Api.isLoggedIn()) draw(v);
   }
@@ -591,23 +815,289 @@
     });
   }
 
+  function bindAssignments() {
+    document.querySelectorAll('[data-asg-subj]').forEach(el => {
+      el.onclick = async () => {
+        state.asgSubjectId = el.dataset.asgSubj || '';
+        state.error = '';
+        await fetchAssignmentsData();
+        draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-asg-status]').forEach(btn => {
+      btn.onclick = async () => {
+        state.asgStatus = btn.dataset.asgStatus;
+        state.error = '';
+        await fetchAssignmentsData();
+        draw('assignments');
+      };
+    });
+
+    const sortSel = $('#asgSort');
+    if (sortSel) {
+      sortSel.onchange = async () => {
+        state.asgSort = sortSel.value;
+        state.error = '';
+        await fetchAssignmentsData();
+        draw('assignments');
+      };
+    }
+
+    const asgForm = $('#asgForm');
+    if (asgForm) {
+      asgForm.onsubmit = async e => {
+        e.preventDefault();
+        state.error = '';
+        state.statusMsg = '';
+        const fd = new FormData(asgForm);
+        const fileInput = $('#asgFile');
+        const btn = asgForm.querySelector('[type=submit]');
+        btn.disabled = true;
+        try {
+          let attachmentId = null;
+          if (fileInput && fileInput.files && fileInput.files[0]) {
+            const uploadFd = new FormData();
+            uploadFd.append('file', fileInput.files[0]);
+            const uploaded = await Api.upload('/files', uploadFd);
+            attachmentId = uploaded.id;
+          }
+          const body = {
+            title: String(fd.get('title') || '').trim(),
+            description: String(fd.get('description') || '').trim() || null,
+            subjectId: Number(fd.get('subjectId')),
+            dueAt: toIsoInstant(fd.get('dueAt')),
+            link: String(fd.get('link') || '').trim() || null,
+            attachmentId
+          };
+          const res = await Api.post('/assignments', body);
+          if (res && res.queued) {
+            state.statusMsg = 'Assignment queued offline — will sync when online.';
+          } else {
+            state.statusMsg = 'Draft assignment created. Click Publish to share with students.';
+            await fetchAssignmentsData();
+          }
+        } catch (ex) {
+          state.error = fmtErr(ex);
+        } finally { btn.disabled = false; }
+        draw('assignments');
+      };
+    }
+
+    document.querySelectorAll('[data-publish-asg]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = ''; state.statusMsg = '';
+        try {
+          await Api.post(`/assignments/${btn.dataset.publishAsg}/publish`);
+          state.statusMsg = 'Assignment published.';
+          await fetchAssignmentsData();
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-close-asg]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = ''; state.statusMsg = '';
+        try {
+          await Api.post(`/assignments/${btn.dataset.closeAsg}/close`);
+          state.statusMsg = 'Assignment closed.';
+          await fetchAssignmentsData();
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-del-asg]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = ''; state.statusMsg = '';
+        try {
+          const id = btn.dataset.delAsg;
+          const res = await Api.del(`/assignments/${id}`);
+          if (res && res.queued) state.statusMsg = 'Deletion queued offline.';
+          else {
+            if (String(state.openCommentsId) === id) state.openCommentsId = null;
+            state.statusMsg = 'Assignment deleted.';
+            await fetchAssignmentsData();
+          }
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-complete-asg]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = ''; state.statusMsg = '';
+        const id = btn.dataset.completeAsg;
+        const done = btn.dataset.done === '1';
+        try {
+          const res = done
+            ? await Api.del(`/assignments/${id}/complete`)
+            : await Api.post(`/assignments/${id}/complete`);
+          if (res && res.queued) state.statusMsg = 'Completion change queued offline.';
+          else {
+            state.statusMsg = done ? 'Marked pending.' : 'Marked complete.';
+            await fetchAssignmentsData();
+          }
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-dl-url]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = '';
+        try {
+          await Api.download(btn.dataset.dlUrl, btn.dataset.dlName);
+        } catch (ex) {
+          state.error = fmtErr(ex);
+          draw('assignments');
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-toggle-comments]').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.dataset.toggleComments;
+        if (String(state.openCommentsId) === id) {
+          state.openCommentsId = null;
+          draw('assignments');
+          return;
+        }
+        state.openCommentsId = id;
+        draw('assignments');
+        await fetchComments(id);
+        if (currentPage() === 'assignments' && String(state.openCommentsId) === id) draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-comment-form]').forEach(form => {
+      form.onsubmit = async e => {
+        e.preventDefault();
+        state.error = '';
+        const id = form.dataset.commentForm;
+        const fd = new FormData(form);
+        const text = String(fd.get('text') || '').trim();
+        if (!text) return;
+        try {
+          const res = await Api.post(`/assignments/${id}/comments`, {
+            text,
+            visibility: fd.get('visibility') || 'PUBLIC'
+          });
+          if (res && res.queued) state.statusMsg = 'Comment queued offline.';
+          else await fetchComments(id);
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('assignments');
+      };
+    });
+
+    document.querySelectorAll('[data-del-comment]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = '';
+        const asgId = btn.dataset.asgId;
+        try {
+          await Api.del(`/comments/${btn.dataset.delComment}`);
+          await fetchComments(asgId);
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('assignments');
+      };
+    });
+  }
+
+  function bindForms(on) {
+    document.querySelectorAll('[data-form-status]').forEach(btn => {
+      btn.onclick = async () => {
+        state.formStatus = btn.dataset.formStatus;
+        state.error = '';
+        await fetchFormsData();
+        draw('forms');
+      };
+    });
+
+    on('#cancelFormEdit', () => {
+      state.editFormId = null;
+      state.error = '';
+      draw('forms');
+    });
+
+    const formEl = $('#classFormForm');
+    if (formEl) {
+      formEl.onsubmit = async e => {
+        e.preventDefault();
+        state.error = ''; state.statusMsg = '';
+        const fd = new FormData(formEl);
+        const body = {
+          title: String(fd.get('title') || '').trim(),
+          description: String(fd.get('description') || '').trim() || null,
+          url: String(fd.get('url') || '').trim(),
+          deadline: toIsoInstant(fd.get('deadline'))
+        };
+        try {
+          const res = state.editFormId
+            ? await Api.put(`/forms/${state.editFormId}`, body)
+            : await Api.post('/forms', body);
+          if (res && res.queued) state.statusMsg = 'Form saved offline.';
+          else {
+            state.statusMsg = state.editFormId ? 'Form updated.' : 'Form created.';
+            state.editFormId = null;
+            await fetchFormsData();
+          }
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('forms');
+      };
+    }
+
+    document.querySelectorAll('[data-submit-form]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = ''; state.statusMsg = '';
+        const id = btn.dataset.submitForm;
+        const submitted = btn.dataset.submitted === '1';
+        try {
+          const res = submitted
+            ? await Api.del(`/forms/${id}/submit`)
+            : await Api.post(`/forms/${id}/submit`);
+          if (res && res.queued) state.statusMsg = 'Form status queued offline.';
+          else {
+            state.statusMsg = submitted ? 'Marked pending.' : 'Marked submitted.';
+            await fetchFormsData();
+          }
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('forms');
+      };
+    });
+
+    document.querySelectorAll('[data-edit-form]').forEach(btn => {
+      btn.onclick = () => {
+        state.editFormId = btn.dataset.editForm;
+        state.error = ''; state.statusMsg = '';
+        draw('forms');
+      };
+    });
+
+    document.querySelectorAll('[data-del-form]').forEach(btn => {
+      btn.onclick = async () => {
+        state.error = ''; state.statusMsg = '';
+        const id = btn.dataset.delForm;
+        try {
+          const res = await Api.del(`/forms/${id}`);
+          if (res && res.queued) state.statusMsg = 'Deletion queued offline.';
+          else {
+            if (String(state.editFormId) === id) state.editFormId = null;
+            state.statusMsg = 'Form deleted.';
+            await fetchFormsData();
+          }
+        } catch (ex) { state.error = fmtErr(ex); }
+        draw('forms');
+      };
+    });
+  }
+
   function bind(v) {
     const on = (sel, fn) => { const e = $(sel); if (e) e.addEventListener('click', fn); };
     if (v === 'routine') bindRoutine(on);
     if (v === 'notices') bindNotices(on);
-    if (v === 'assignments') {
-      document.querySelectorAll('[data-tag]').forEach(e => e.onclick = () => { state.tag = e.dataset.tag || null; draw('assignments'); });
-      document.querySelectorAll('[data-done]').forEach(e => e.onclick = () => { const a = D.assignments.find(x => x.id == e.dataset.done); a.done = !a.done; draw('assignments'); });
-      document.querySelectorAll('[data-cm]').forEach(e => e.onclick = () => {
-        const id = e.dataset.cm, t = $(`[data-c="${id}"]`).value.trim(); if (!t) return;
-        D.assignments.find(x => x.id == id).comments.push({ t, priv: $(`[data-v="${id}"]`).value === '1' }); draw('assignments');
-      });
-      on('#addAsg', () => {
-        const t = $('#at').value.trim(); if (!t) return;
-        D.assignments.unshift({ id: Date.now(), title: t, subject: $('#as').value, by: state.role === 'CR' ? 'CR' : 'Teacher', due: '—', link: $('#al').value || 'no attachment', done: false, comments: [] }); draw('assignments');
-      });
-    }
-    if (v === 'forms') document.querySelectorAll('[data-form]').forEach(e => e.onclick = () => { const f = D.forms.find(x => x.id == e.dataset.form); f.done = !f.done; draw('forms'); });
+    if (v === 'assignments') bindAssignments();
+    if (v === 'forms') bindForms(on);
     if (v === 'chat') {
       const send = () => { const i = $('#ci'); if (!i.value.trim()) return; D.chat.push({ u: 'You', t: i.value, me: true }); draw('chat'); };
       on('#send', send); $('#ci').onkeydown = e => e.key === 'Enter' && send();
@@ -626,7 +1116,10 @@
       try {
         if (state.authMode === 'register') await Api.register(f.name, f.email, f.password, f.role);
         const user = await Api.login(f.email, f.password);
-        state.role = primaryRole(user); state.authMode = 'login';
+        state.role = primaryRole(user);
+        state.asgStatus = defaultStatusTab();
+        state.formStatus = defaultStatusTab();
+        state.authMode = 'login';
         location.hash = '#home'; render();
       } catch (ex) {
         err.textContent = fmtErr(ex);
@@ -648,14 +1141,17 @@
 
   $('#logout').onclick = async () => {
     await Api.logout();
-    state.edit = false; state.editSlotId = null; state.editNoticeId = null;
+    state.edit = false; state.editSlotId = null; state.editNoticeId = null; state.editFormId = null;
     state.routine = null; state.subjects = []; state.noticesPage = null;
+    state.assignmentsPage = null; state.formsPage = null;
+    state.openCommentsId = null; state.commentsByAsg = {};
+    state.pendingAsgCount = null; state.openFormCount = null;
     render();
   };
   addEventListener('api:unauthorized', () => { state.edit = false; render(); });
   addEventListener('api:synced', () => {
     const v = currentPage();
-    if (Api.isLoggedIn() && (v === 'routine' || v === 'notices' || v === 'home')) loadPage(v);
+    if (Api.isLoggedIn() && ['home', 'routine', 'notices', 'assignments', 'forms'].includes(v)) loadPage(v);
   });
   addEventListener('hashchange', render);
   const net = () => { const n = $('#net'); n.textContent = navigator.onLine ? 'Online' : 'Offline'; n.className = 'pill ' + (navigator.onLine ? 'ok' : 'off'); };

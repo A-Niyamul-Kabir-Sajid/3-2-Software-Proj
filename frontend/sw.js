@@ -1,6 +1,6 @@
-// Offline support: cache-first for the app shell, network-first for API GETs.
+// Offline support: network-first with cache fallback for shell and API GETs.
 // Writes made offline are queued and replayed by js/api.js when the browser is back online.
-const CACHE = 'classsync-v3';
+const CACHE = 'classsync-v5';
 const SHELL = ['./', 'index.html', 'css/theme.css', 'js/config.js', 'js/api.js', 'js/data.js', 'js/app.js',
   'manifest.webmanifest', 'icons/icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -14,7 +14,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
     return;
   }
-  e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+  e.respondWith(fetch(e.request).then(res => {
     const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
-  }).catch(() => caches.match('index.html'))));
+  }).catch(() => caches.match(e.request).then(hit => hit || caches.match('index.html'))));
 });

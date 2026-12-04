@@ -49,7 +49,7 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 | GET | /api/v1/subjects/{id} | authenticated | none | 200 `SubjectResponse` | 401, 404 |
 | POST | /api/v1/subjects | CR, ADMIN | `{code, title, teacherIds?}` | 201 `SubjectResponse` + `Location` | 400 (validation / non-TEACHER), 401, 403, 404 (missing user), 409 (duplicate code) |
 | PUT | /api/v1/subjects/{id} | CR, ADMIN | `{code, title, teacherIds?}` | 200 `SubjectResponse` | 400, 401, 403, 404, 409 |
-| DELETE | /api/v1/subjects/{id} | CR, ADMIN | none | 204 | 401, 403, 404, 409 (in use by routine slots) |
+| DELETE | /api/v1/subjects/{id} | CR, ADMIN | none | 204 | 401, 403, 404, 409 (in use by routine slots or assignments) |
 
 `SubjectResponse` = `{id, code, title, teachers:[{id, name}]}`.
 
@@ -74,4 +74,55 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 
 `NoticeResponse` = `{id, title, body, pinned, author:{id, name}, createdAt, updatedAt}`.
 
-<!-- E3: Assignments, Comments, Files, Forms · E4: Chat · E5: Assistant -->
+<!-- E3: Assignments, Comments, Files, Forms -->
+
+## Assignments (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/assignments?subjectId&status=pending\|completed&sort=due\|newest\|subject&page&size | authenticated | none (students see only `PUBLISHED`/`CLOSED`; `status` filters by current user's submissions) | 200 `PageResponse<AssignmentResponse>` | 400 (invalid status/sort), 401 |
+| GET | /api/v1/assignments/{id} | authenticated | none | 200 `AssignmentResponse` | 401, 404 (missing, or DRAFT requested by STUDENT) |
+| POST | /api/v1/assignments | TEACHER, CR | `{title, description?, subjectId, dueAt?, link?, attachmentId?}` | 201 `AssignmentResponse` + `Location` (starts in `DRAFT`) | 400, 401, 403, 404 (missing subject/attachment) |
+| PUT | /api/v1/assignments/{id} | TEACHER, CR, ADMIN | `{title, description?, subjectId, dueAt?, link?, attachmentId?}` | 200 `AssignmentResponse` | 400 (validation or CLOSED), 401, 403 (not author/ADMIN), 404 |
+| POST | /api/v1/assignments/{id}/publish | TEACHER, CR | none (`DRAFT` → `PUBLISHED`) | 200 `AssignmentResponse` | 400 (not DRAFT), 401, 403 (not author), 404 |
+| POST | /api/v1/assignments/{id}/close | TEACHER, CR | none (`PUBLISHED` → `CLOSED`) | 200 `AssignmentResponse` | 400 (not PUBLISHED), 401, 403 (not author), 404 |
+| DELETE | /api/v1/assignments/{id} | TEACHER, CR, ADMIN | none | 204 | 401, 403 (not author/ADMIN), 404 |
+| POST | /api/v1/assignments/{id}/complete | STUDENT | none | 201 `SubmissionResponse` + `Location` | 400 (not PUBLISHED / CLOSED), 401, 403, 404, 409 (already completed) |
+| DELETE | /api/v1/assignments/{id}/complete | STUDENT | none | 204 | 401, 403, 404 |
+| GET | /api/v1/assignments/{id}/submissions | TEACHER, CR | none | 200 `List<SubmissionResponse>` | 401, 403, 404 |
+
+`AssignmentResponse` = `{id, title, description, subject:{id, code}, author:{id, name}, dueAt, link, attachment:{id, name, url}?, status, completedByMe, completedCount}`.  
+`SubmissionResponse` = `{student:{id, name}, completedAt}`.
+
+## Comments (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/assignments/{id}/comments | authenticated | none (filtered by `CommentVisibilityStrategy`) | 200 `List<CommentResponse>` | 401, 404 |
+| POST | /api/v1/assignments/{id}/comments | authenticated | `{text, visibility?}` (`PUBLIC` default, or `TEACHER_ONLY`) | 201 `CommentResponse` + `Location` | 400, 401, 404 |
+| DELETE | /api/v1/comments/{id} | authenticated | none | 204 | 401, 403 (not author/ADMIN), 404 |
+
+`CommentResponse` = `{id, assignmentId, author:{id, name}, text, visibility, createdAt}`.
+
+## Files (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/files | TEACHER, CR | `multipart/form-data` (`file`; allowed: pdf, docx, pptx, png, jpg, zip; max 10 MB) | 201 `FileUploadResponse` + `Location` | 400 (empty/size/type), 401, 403 |
+| GET | /api/v1/files/{id} | authenticated | none | 200 binary stream with `Content-Disposition: attachment` | 401, 404 |
+| DELETE | /api/v1/files/{id} | TEACHER, CR, ADMIN | none | 204 | 401, 403 (not uploader/ADMIN), 404 |
+
+`FileUploadResponse` = `{id, name, url, size}`.
+
+## Forms (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/forms?status=pending\|completed&page&size | authenticated | none (`status` filters by current user's responses) | 200 `PageResponse<ClassFormResponse>` | 400 (invalid status), 401 |
+| GET | /api/v1/forms/{id} | authenticated | none | 200 `ClassFormResponse` | 401, 404 |
+| POST | /api/v1/forms | CR, TEACHER | `{title, description?, url, deadline?}` | 201 `ClassFormResponse` + `Location` | 400, 401, 403 |
+| PUT | /api/v1/forms/{id} | CR, TEACHER, ADMIN | `{title, description?, url, deadline?}` | 200 `ClassFormResponse` | 400, 401, 403 (not author/ADMIN), 404 |
+| DELETE | /api/v1/forms/{id} | CR, TEACHER, ADMIN | none | 204 | 401, 403 (not author/ADMIN), 404 |
+| POST | /api/v1/forms/{id}/submit | STUDENT | none | 201 `FormSubmissionResponse` + `Location` | 400 (deadline passed), 401, 403, 404, 409 (already submitted) |
+| DELETE | /api/v1/forms/{id}/submit | STUDENT | none | 204 | 401, 403, 404 |
+
+`ClassFormResponse` = `{id, title, description, url, deadline, author:{id, name}, submittedByMe, submittedCount, createdAt}`.  
+`FormSubmissionResponse` = `{formId, student:{id, name}, submittedAt}`.
+
+<!-- E4: Chat · E5: Assistant -->

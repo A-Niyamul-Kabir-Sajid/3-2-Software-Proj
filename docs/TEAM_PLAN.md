@@ -111,17 +111,17 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [x] E2-S6 Frontend Routine and Notice pages wired to the API (replace mock data)
 - [x] E2-S7 Tests: 5 unit + 2 integration
 
-### E3 — Assignments, Forms, Comments & Uploads · **Dev2** · `feature/E3-assignments` · Status: **In progress**
+### E3 — Assignments, Forms, Comments & Uploads · **Dev2** · `feature/E3-assignments` · Status: **In review**
 
 > **Full spec:** [epics/E3-assignments.md](epics/E3-assignments.md)
-- [ ] E3-S1 Entities `Assignment` (State: Draft/Published/Closed), `Submission`, `Comment`, `Form`, `FormResponse`
-- [ ] E3-S2 `AssignmentController` CRUD (TEACHER/CR), filter/sort by subject/date (Strategy); `PostFactory` reused
-- [ ] E3-S3 Per-student completion: `POST /assignments/{id}/complete`, `GET /assignments?status=pending|completed`
-- [ ] E3-S4 `CommentController`: `POST /assignments/{id}/comments {text, visibility}`; visibility Strategy hides TEACHER_ONLY comments from students
-- [ ] E3-S5 File upload: `AbstractUploadHandler` (Template Method) + validator chain (Chain of Responsibility) + `StorageFactory` (Abstract Factory)
-- [ ] E3-S6 `FormController` CRUD + submit a response
-- [ ] E3-S7 Frontend Assignments / Forms pages wired to the API
-- [ ] E3-S8 Tests: 6 unit + 3 integration
+- [x] E3-S1 Entities `Assignment` (State: Draft/Published/Closed), `Submission`, `Comment`, `Form`, `FormResponse`
+- [x] E3-S2 `AssignmentController` CRUD (TEACHER/CR), filter/sort by subject/date (Strategy); `PostFactory` reused
+- [x] E3-S3 Per-student completion: `POST /assignments/{id}/complete`, `GET /assignments?status=pending|completed`
+- [x] E3-S4 `CommentController`: `POST /assignments/{id}/comments {text, visibility}`; visibility Strategy hides TEACHER_ONLY comments from students
+- [x] E3-S5 File upload: `AbstractUploadHandler` (Template Method) + validator chain (Chain of Responsibility) + `StorageFactory` (Abstract Factory)
+- [x] E3-S6 `FormController` CRUD + submit a response
+- [x] E3-S7 Frontend Assignments / Forms pages wired to the API
+- [x] E3-S8 Tests: 6 unit + 3 integration
 
 ### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **Not done**
 

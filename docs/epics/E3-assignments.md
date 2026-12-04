@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **In progress** |
+| Status | **In review** |
 | Owner | Dev2 |
 | Reviewer | Dev1 |
 | Branch | `feature/E3-assignments` |
@@ -138,7 +138,7 @@ Integration tests:
 4. `FileControllerIT.upload_disallowedType_returns400`
 
 ## Definition of Done
-- [ ] Full flow: the teacher uploads a file → creates and publishes an assignment → a student sees it as pending → marks it complete → it moves to completed
-- [ ] TEACHER_ONLY comments are hidden from other students
-- [ ] All listed patterns are present with pattern-named classes
-- [ ] ≥ 6 unit + 3 IT green; `docs/agent.md` updated
+- [x] Full flow: the teacher uploads a file → creates and publishes an assignment → a student sees it as pending → marks it complete → it moves to completed
+- [x] TEACHER_ONLY comments are hidden from other students
+- [x] All listed patterns are present with pattern-named classes
+- [x] ≥ 6 unit + 3 IT green; `docs/agent.md` updated
