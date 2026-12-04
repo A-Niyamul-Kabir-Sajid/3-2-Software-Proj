@@ -131,6 +131,10 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 
 | Method | Path | Roles | Request | Success | Errors |
 |---|---|---|---|---|---|
-| POST | /api/v1/assistant/ask | authenticated | `{"prompt":"When is the quiz?"}` | 200 `AssistantReply` with answer text and retrieved source citations | 400 (blank/long prompt), 401, 503 (configured LLM unavailable) |
+| POST | /api/v1/assistant/ask | authenticated | `{"prompt":"When is the quiz?"}` | 200 `AssistantReply` (`ANSWER`, `CLARIFY`, or `CONFIRM`) | 400 (blank/long prompt), 401, 503 (configured LLM unavailable) |
+| POST | /api/v1/assistant/actions/{id}/confirm | CR, TEACHER; action creator | none | 200 `{status:"APPLIED", result}` | 403, 404, 409 |
+| POST | /api/v1/assistant/actions/{id}/cancel | action creator | none | 200 `{status:"CANCELLED"}` | 403, 404, 409 |
+| POST | /api/v1/assistant/actions/{id}/undo | CR, TEACHER; action creator | none | 200 `{status:"UNDONE"}` | 403, 404, 409 |
+| GET | /api/v1/assistant/actions?status=PENDING | CR, TEACHER | optional status (`PENDING` by default) | 200 list of the caller's actions | 400 (invalid status), 403 |
 
-`AssistantReply` = `{type:"ANSWER", message, sources:[{type,id,title}], action:null}`. When `LLM_API_KEY` is blank, the assistant returns a deterministic fallback answer assembled from matching class documents. Gemini uses `LLM_MODEL` and `LLM_BASE_URL`; optional values are listed in `.env.example`.
+`AssistantReply` = `{type, message, sources:[{type,id,title}], action}`. Question replies use `ANSWER` with source citations; unclear action requests use `CLARIFY`; supported action requests use `CONFIRM` with `{id,summary,before,after}`. Changes are persisted as PENDING and execute only after confirmation. Action status transitions are PENDING → APPLIED or CANCELLED, then APPLIED → UNDONE. When `LLM_API_KEY` is blank, the assistant returns a deterministic fallback answer assembled from matching class documents. Gemini uses `LLM_MODEL` and `LLM_BASE_URL`; optional values are listed in `.env.example`.

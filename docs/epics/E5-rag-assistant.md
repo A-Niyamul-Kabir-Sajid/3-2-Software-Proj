@@ -2,13 +2,13 @@
 
 | Field | Value |
 |---|---|
-| Status | **In progress** |
+| Status | **Done** |
 | Owner | Dev3 |
 | Reviewer | Dev1 |
 | Branch | `feature/E5-rag-assistant` |
 | Depends on | E1, E2, E3 (it reads routine, notices and assignments, and acts on the routine) |
 | Blocks | none |
-| Rubric targets | patterns Adapter, Facade, Command, State; tables `assistant_actions`; 5 unit + 2 IT |
+| Rubric targets | patterns Adapter, Facade, Command, State; table `assistant_actions`; at least 5 unit + 2 IT |
 
 ## Goal
 A user writes **one prompt**. The assistant either:
@@ -54,18 +54,18 @@ Students may only ask questions; action prompts from a student get the answer "O
   "sources": [{"type":"NOTICE","id":3,"title":"Quiz postponed"}],
   "action": { "id": 7, "summary": "Move CSE 3201 on SUNDAY 08:00 → 10:00", "before": {...}, "after": {...} } }
 ```
-The implemented E5-S3 ask endpoint is available to authenticated users and returns `ANSWER` replies with citations; action intent parsing and action endpoints are E5-S4.
+The ask endpoint is available to authenticated users and returns answers with citations, clarifying questions, or action previews.
 
 ### E5-S4 Actions: Command + State
-**Intent parsing** (`rag.intent.IntentParser`): a rule-based parser first (regex for "move/shift/change … <subject code> … <day> … to <time>" and "post notice …"). If an LLM is configured, it may ask the LLM to return JSON `{intent, subjectCode, day, fromTime, toTime, title, body}`, then validate that JSON strictly.
-- Missing or ambiguous fields (e.g. the subject has 2 slots that day and no time was given) produce `type: CLARIFY`, with a question listing the options.
+**Intent parsing** (`rag.intent.IntentParser`): a deterministic rule-based parser recognizes routine move/shift/change prompts and notice prompts. It does not use the LLM to infer actions.
+- Missing fields and ambiguous routine slots (e.g. multiple matching slots without a current time) produce `type: CLARIFY`, with a question listing the available options.
 
 **Command pattern** in `rag.command`:
 ```
-AssistantCommand (interface): String summary(); Object preview(); Object execute(); void undo();
+AssistantCommand (interface): String summary(); Object before(); Object after(); Object execute(); void undo();
   UpdateRoutineSlotCommand  (uses E2 RoutineService; undo restores old day/time)
   CreateNoticeCommand       (uses E2 NoticeService; undo deletes the created notice)
-CommandFactory.from(ParsedIntent, User) -> AssistantCommand
+CommandFactory.from(ParsedIntent, User) -> CommandResolution
 ```
 
 **State pattern** for an action's lifecycle. `AssistantAction` entity: `createdBy`, `prompt`, `commandType`, `payloadJson`, `status`, `resultJson`. Table `assistant_actions`.
@@ -73,16 +73,18 @@ CommandFactory.from(ParsedIntent, User) -> AssistantCommand
 ActionStatus: PENDING -> APPLIED | CANCELLED ; APPLIED -> UNDONE
 ActionState implementations: PendingState(confirm, cancel OK), AppliedState(undo OK), CancelledState / UndoneState (everything -> 409)
 ```
-The flow is: ask → parse → command → save PENDING → reply CONFIRM. On confirm, rebuild the command from the payload → `execute()` in a transaction → APPLIED.
+The flow is: ask → parse → command → save PENDING → reply CONFIRM. On confirm, rebuild the command from its payload → `execute()` in a transaction → APPLIED. Routine undo restores that action's original slot values without invoking global routine undo; notice undo deletes only the notice created by that action.
+
+Routes are `POST /api/v1/assistant/actions/{id}/confirm`, `/cancel`, `/undo`, and `GET /api/v1/assistant/actions?status=PENDING`. Mutations are scoped to the action creator; confirm and undo also enforce CR/TEACHER roles.
 
 ### E5-S5 Frontend
 - The assistant page uses `Api.post('/assistant/ask')`.
 - `ANSWER` renders text plus source chips that link to the notice or assignment.
 - `CLARIFY` renders the question; the user replies in the same input.
 - `CONFIRM` renders a card with the summary, a before→after diff and **Confirm / Cancel** buttons. After confirming it shows "Applied", with an Undo button.
-- Remove the mock AI from `app.js` and `data.js`.
+- The mock assistant response has been replaced by the API-backed flow. Assistant writes bypass the offline queue.
 
-### E5-S6 Tests (quota: 5 unit + 2 integration)
+### E5-S6 Tests
 Use `FakeLlmClient` (a test bean that returns canned strings) everywhere.
 
 Unit tests:
@@ -99,8 +101,8 @@ Integration tests:
 3. `AssistantControllerIT.confirm_asStudent_returns403`
 
 ## Definition of Done
-- [ ] Q&A works with no API key (fallback) and with a key
-- [ ] CR: "move Sunday CSE 3201 to 10:00" → preview → Confirm → the routine changes → Undo restores it
-- [ ] An unclear prompt gets a clarifying question; a student cannot trigger actions
-- [ ] No API keys in code; `LLM_API_KEY` is documented in `.env.example`
-- [ ] ≥ 5 unit + 2 IT green; `docs/agent.md` updated
+- [x] Q&A works with no API key (fallback) and with a key
+- [x] CR: "move Sunday CSE 3201 to 10:00" → preview → Confirm → the routine changes → Undo restores it
+- [x] An unclear prompt gets a clarifying question; a student cannot trigger actions
+- [x] No API keys in code; `LLM_API_KEY` is documented in `.env.example`
+- [x] ≥ 5 unit + 2 IT green; `docs/agent.md` updated

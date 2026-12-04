@@ -2,6 +2,9 @@ package edu.kuet.classsync.rag.service;
 
 import edu.kuet.classsync.rag.dto.AssistantReply;
 import edu.kuet.classsync.rag.dto.AssistantSource;
+import edu.kuet.classsync.rag.action.AssistantActionService;
+import edu.kuet.classsync.rag.intent.IntentParser;
+import edu.kuet.classsync.rag.intent.IntentType;
 import edu.kuet.classsync.rag.llm.LlmClient;
 import edu.kuet.classsync.rag.retrieval.Retriever;
 import edu.kuet.classsync.rag.retrieval.ScoredDocument;
@@ -22,14 +25,26 @@ public class RagFacade {
 
     private final Retriever retriever;
     private final LlmClient llmClient;
+    private final IntentParser intentParser;
+    private final AssistantActionService actionService;
 
-    public RagFacade(Retriever retriever, LlmClient llmClient) {
+    public RagFacade(
+            Retriever retriever,
+            LlmClient llmClient,
+            IntentParser intentParser,
+            AssistantActionService actionService) {
         this.retriever = retriever;
         this.llmClient = llmClient;
+        this.intentParser = intentParser;
+        this.actionService = actionService;
     }
 
     public AssistantReply ask(User user, String prompt) {
         String normalizedPrompt = prompt == null ? "" : prompt.trim();
+        var intent = intentParser.parse(normalizedPrompt);
+        if (intent.type() != IntentType.QUESTION) {
+            return actionService.prepare(user, normalizedPrompt, intent);
+        }
         List<ScoredDocument> matches = retriever.top(normalizedPrompt, SOURCE_LIMIT);
         String context = matches.stream()
                 .map(match -> "- [" + match.document().sourceType() + "] "
