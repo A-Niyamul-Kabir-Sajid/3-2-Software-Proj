@@ -90,6 +90,35 @@
     patch: (p, b) => send('PATCH', p, b),
     del: (p) => send('DELETE', p),
     upload: (p, formData) => send('POST', p, formData),
+    async download(path, fallbackName) {
+      const target = path.startsWith('http')
+        ? path
+        : BASE + (path.startsWith('/api/v1') ? path.slice('/api/v1'.length) : path);
+      const headers = {};
+      const token = store.get(KEYS.token);
+      if (token) headers.Authorization = 'Bearer ' + token;
+      let res;
+      try {
+        res = await fetch(target, { headers });
+      } catch {
+        throw new ApiError(0, { message: 'You are offline or the server is unreachable' });
+      }
+      if (res.status === 401 && token) { clearSession(); emit('api:unauthorized'); }
+      if (!res.ok) {
+        const isJson = (res.headers.get('content-type') || '').includes('application/json');
+        const body = isJson ? await res.json() : { message: await res.text() };
+        throw new ApiError(res.status, body);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fallbackName || 'attachment';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
     pending: () => (store.get(KEYS.queue) || []).length,
     flushQueue,
 
