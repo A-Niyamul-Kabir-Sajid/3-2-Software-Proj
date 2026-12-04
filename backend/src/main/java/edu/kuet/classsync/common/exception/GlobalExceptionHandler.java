@@ -97,6 +97,12 @@ public class GlobalExceptionHandler {
         return respond(HttpStatus.FORBIDDEN, msg, req);
     }
 
+    @ExceptionHandler(ServiceUnavailableException.class)
+    ResponseEntity<ApiError> serviceUnavailable(ServiceUnavailableException ex, HttpServletRequest req) {
+        log.warn("Service unavailable on {} {}", req.getMethod(), req.getRequestURI(), ex);
+        return respond(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), req);
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception ex, HttpServletRequest req) {
         log.error("Unexpected error on {} {}", req.getMethod(), req.getRequestURI(), ex);

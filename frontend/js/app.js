@@ -45,13 +45,16 @@
     openFormCount: null,
     openCommentsId: null,
     commentsByAsg: {},
+    assistantMessages: [],
+    assistantLoading: false,
+    assistantError: '',
+    assistantClarification: null,
     loading: false,
     error: '',
     statusMsg: '',
     authMode: 'login'
   };
 
-  const canEdit = () => state.role !== 'STUDENT';
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtErr = ex => (ex && ex.fieldErrors && ex.fieldErrors.length)
     ? ex.fieldErrors.map(fe => `${fe.field}: ${fe.message}`).join(' · ')
@@ -82,6 +85,48 @@
   const fmtDateTime = isoVal => isoVal ? new Date(isoVal).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No deadline';
 
   const msg = m => `<div class="msg ${m.me ? 'me' : ''} ${m.ai ? 'ai' : ''}"><small>${esc(m.u)}</small>${esc(m.t)}</div>`;
+  const assistantPreview = value => {
+    if (!value) return '<span class="sub">No previous value</span>';
+    return `<dl class="assistant-diff">${Object.entries(value)
+      .filter(([, item]) => item !== null && item !== undefined)
+      .map(([key, item]) => `<div><dt>${esc(key.replace(/([A-Z])/g, ' $1'))}</dt><dd>${esc(item)}</dd></div>`)
+      .join('')}</dl>`;
+  };
+  const assistantMessage = item => {
+    if (item.me) return `<div class="msg me"><small>You</small>${esc(item.text)}</div>`;
+    const sources = (item.sources || []).map(source => {
+      const target = source.type === 'NOTICE' ? '#notices'
+        : source.type === 'ASSIGNMENT' ? '#assignments' : '#routine';
+      return `<a class="assistant-source" href="${target}">${esc(source.type)} · ${esc(source.title)}</a>`;
+    }).join('');
+    const action = item.action;
+    let actionCard = '';
+    if (action) {
+      const controls = action.status === 'PENDING'
+        ? `<div class="row"><button class="btn sm" data-assistant-confirm="${action.id}">Confirm</button><button class="btn sm ghost" data-assistant-cancel="${action.id}">Cancel</button></div>`
+        : action.status === 'APPLIED'
+          ? `<div class="row"><button class="btn sm ghost" data-assistant-undo="${action.id}">Undo</button></div>`
+          : '';
+      actionCard = `<div class="assistant-preview"><strong>${esc(action.summary)}</strong>
+        <div class="assistant-diff-grid"><section><small>Before</small>${assistantPreview(action.before)}</section>
+        <section><small>After</small>${assistantPreview(action.after)}</section></div>${controls}</div>`;
+    }
+    return `<div class="msg ai"><small>Assistant</small><div>${esc(item.text)}</div>
+      ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
+  };
+  const clarifiedPrompt = (context, answer) => {
+    if (/^\s*(move|shift|change|post\s+(?:a\s+)?notice|what|when|where|why|how|who|can|is|do|does)\b/i.test(answer)) {
+      return answer;
+    }
+    if (/^\s*\d{1,2}:\d{2}\s*$/.test(answer)) {
+      const needsCurrentTime = /which .*slot|couldn't find that start time|current start time/i.test(context.question);
+      return `${context.prompt} ${needsCurrentTime ? 'from' : 'to'} ${answer.trim()}`;
+    }
+    if (/what should the notice say|notice title and body/i.test(context.question)) {
+      return `Post notice: ${answer}`;
+    }
+    return `${context.prompt} ${answer}`;
+  };
 
   const noticeCard = (n, showActions = false) => {
     const date = (n.createdAt || '').slice(0, 10);
@@ -460,9 +505,14 @@
       <div class="row"><input id="ci" placeholder="Message class…"><button class="btn" id="send">Send</button></div>`;
     },
     assistant() {
-      return `<h1>AI <em>assistant</em></h1><p class="sub">Type one prompt. I'll understand it and ask for confirmation before changing anything.</p>
-      <div class="card chat" id="msgs"><div class="msg ai"><small>Assistant</small>Hi! Ask about the class, or (CR / Teacher) tell me what to update.</div></div>
-      <div class="row"><input id="ci" placeholder="Ask or instruct…"><button class="btn" id="aiSend">Send</button></div>`;
+      const messages = state.assistantMessages.length
+        ? state.assistantMessages.map(assistantMessage).join('')
+        : '<div class="msg ai"><small>Assistant</small>Ask about class information, or request a routine or notice change.</div>';
+      return `<h1>AI <em>assistant</em></h1><p class="sub">Ask a question or request a change. Changes are only applied after confirmation.</p>
+      <div class="card chat" id="msgs" aria-live="polite">${messages}</div>
+      ${state.assistantError ? `<p class="err" role="alert">${esc(state.assistantError)}</p>` : ''}
+      <form class="row" id="assistantForm"><input id="ci" placeholder="Ask or instruct…" autocomplete="off" ${state.assistantLoading ? 'disabled' : ''}>
+      <button class="btn" type="submit" ${state.assistantLoading ? 'disabled' : ''}>${state.assistantLoading ? 'Working…' : 'Send'}</button></form>`;
     }
   };
 
@@ -1102,7 +1152,7 @@
       const send = () => { const i = $('#ci'); if (!i.value.trim()) return; D.chat.push({ u: 'You', t: i.value, me: true }); draw('chat'); };
       on('#send', send); $('#ci').onkeydown = e => e.key === 'Enter' && send();
     }
-    if (v === 'assistant') bindAssistant(on);
+    if (v === 'assistant') bindAssistant();
   }
 
   function bindAuth() {
@@ -1127,16 +1177,62 @@
     };
   }
 
-  function bindAssistant(on) {
-    const add = h => { $('#msgs').insertAdjacentHTML('beforeend', h); $('#msgs').scrollTop = 1e6; };
-    const say = t => add(msg({ u: 'Assistant', ai: true, t }));
-    const send = () => {
-      const i = $('#ci'), q = i.value.trim(); if (!q) return; i.value = '';
-      add(msg({ u: 'You', t: q, me: true }));
-      if (!canEdit() && /move|change|update|add/i.test(q)) return say('Only CR or Teacher can change data. I can answer questions though.');
-      say('AI assistant backend integration will be available once E5 is implemented.');
+  function bindAssistant() {
+    const form = $('#assistantForm');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const input = $('#ci'), answer = input.value.trim();
+      if (!answer || state.assistantLoading) return;
+      const prompt = state.assistantClarification
+        ? clarifiedPrompt(state.assistantClarification, answer)
+        : answer;
+      state.assistantMessages.push({ sender: 'You', text: answer, me: true });
+      state.assistantLoading = true;
+      state.assistantError = '';
+      draw('assistant');
+      try {
+        const reply = await Api.post('/assistant/ask', { prompt }, { queueable: false });
+        if (!reply || reply.queued) throw new Error('The assistant request could not be sent.');
+        state.assistantMessages.push({
+          sender: 'Assistant',
+          text: reply.message,
+          sources: reply.sources || [],
+          action: reply.action ? { ...reply.action, status: 'PENDING' } : null
+        });
+        state.assistantClarification = reply.type === 'CLARIFY'
+          ? { prompt, question: reply.message }
+          : null;
+      } catch (ex) {
+        state.assistantError = fmtErr(ex);
+      } finally {
+        state.assistantLoading = false;
+        draw('assistant');
+      }
     };
-    on('#aiSend', send); $('#ci').onkeydown = e => e.key === 'Enter' && send();
+    $('#msgs').addEventListener('click', async event => {
+      const button = event.target.closest('[data-assistant-confirm], [data-assistant-cancel], [data-assistant-undo]');
+      if (!button || state.assistantLoading) return;
+      const id = button.dataset.assistantConfirm || button.dataset.assistantCancel || button.dataset.assistantUndo;
+      const operation = button.dataset.assistantConfirm ? 'confirm'
+        : button.dataset.assistantCancel ? 'cancel' : 'undo';
+      const action = state.assistantMessages.find(message => message.action && String(message.action.id) === id)?.action;
+      if (!action) return;
+      state.assistantLoading = true;
+      state.assistantError = '';
+      draw('assistant');
+      try {
+        const result = await Api.post(`/assistant/actions/${id}/${operation}`, undefined, { queueable: false });
+        action.status = result.status;
+        const textByStatus = { APPLIED: 'Change applied.', CANCELLED: 'Change cancelled.', UNDONE: 'Change undone.' };
+        const message = state.assistantMessages.find(item => item.action === action);
+        if (message) message.text = textByStatus[result.status] || message.text;
+      } catch (ex) {
+        state.assistantError = fmtErr(ex);
+      } finally {
+        state.assistantLoading = false;
+        draw('assistant');
+      }
+    });
   }
 
   $('#logout').onclick = async () => {
@@ -1146,6 +1242,8 @@
     state.assignmentsPage = null; state.formsPage = null;
     state.openCommentsId = null; state.commentsByAsg = {};
     state.pendingAsgCount = null; state.openFormCount = null;
+    state.assistantMessages = []; state.assistantError = '';
+    state.assistantClarification = null;
     render();
   };
   addEventListener('api:unauthorized', () => { state.edit = false; render(); });

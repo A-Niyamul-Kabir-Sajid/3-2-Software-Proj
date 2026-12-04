@@ -85,7 +85,7 @@
   window.Api = {
     ApiError,
     get: (p) => send('GET', p),
-    post: (p, b) => send('POST', p, b),
+    post: (p, b, opts) => send('POST', p, b, opts),
     put: (p, b) => send('PUT', p, b),
     patch: (p, b) => send('PATCH', p, b),
     del: (p) => send('DELETE', p),
