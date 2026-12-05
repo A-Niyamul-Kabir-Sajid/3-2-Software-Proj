@@ -130,6 +130,7 @@
     flushQueue,
 
     // ---- session ----
+    token: () => store.get(KEYS.token),
     user: () => store.get(KEYS.user),
     isLoggedIn: () => !!store.get(KEYS.token),
     async login(email, password) {

@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ClassroomMemberRepository extends JpaRepository<ClassroomMember, Long> {
     Optional<ClassroomMember> findByRoomLegacyMarkerAndUserEmailAndApprovedTrue(String marker, String email);
+    Optional<ClassroomMember> findByRoomIdAndUserEmailAndApprovedTrue(Long roomId, String email);
     List<ClassroomMember> findByUserIdOrderById(Long userId);
     Optional<ClassroomMember> findByRoomIdAndUserId(Long roomId, Long userId);
     List<ClassroomMember> findByRoomIdAndApprovedFalseOrderById(Long roomId);

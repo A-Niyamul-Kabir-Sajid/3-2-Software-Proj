@@ -4,6 +4,7 @@ import edu.kuet.classsync.classroom.ClassSection;
 import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomService;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationService;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
@@ -49,6 +50,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,6 +72,7 @@ public class SectionRoutineService {
     private final UserRepository userRepository;
     private final RoutineHistory history;
     private final CachingRoutineServiceProxy cacheProxy;
+    private final ClassroomNotificationService notificationService;
 
     public SectionRoutineService(
             ClassroomService classrooms,
@@ -78,7 +81,8 @@ public class SectionRoutineService {
             SubjectRepository subjectRepository,
             UserRepository userRepository,
             RoutineHistory history,
-            CachingRoutineServiceProxy cacheProxy) {
+            CachingRoutineServiceProxy cacheProxy,
+            ClassroomNotificationService notificationService) {
         this.classrooms = classrooms;
         this.slotRepository = slotRepository;
         this.exceptionRepository = exceptionRepository;
@@ -86,6 +90,7 @@ public class SectionRoutineService {
         this.userRepository = userRepository;
         this.history = history;
         this.cacheProxy = cacheProxy;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -161,7 +166,13 @@ public class SectionRoutineService {
 
     @Transactional
     public SectionRoutineSlotResponse updateSlot(Long roomId, Long slotId, SectionRoutineSlotRequest request) {
-        classrooms.requireCrMember(roomId);
+        return updateSlot(roomId, slotId, request, true);
+    }
+
+    @Transactional
+    public SectionRoutineSlotResponse updateSlot(
+            Long roomId, Long slotId, SectionRoutineSlotRequest request, boolean notify) {
+        ClassroomMember actor = classrooms.requireCrMember(roomId);
         var ctx = history.lock(roomId);
         RoutineSlot slot = findRoomSlot(roomId, slotId);
         Long oldSectionId = slot.getSection().getId();
@@ -192,6 +203,17 @@ public class SectionRoutineService {
             cacheProxy.invalidateSection(roomId, targetSection.getId());
         }
 
+        if (notify) {
+            notificationService.publishIfAbsent(
+                    actor.getRoom(),
+                    targetSection,
+                    actor.getUser(),
+                    "ROUTINE_UPDATED",
+                    "Routine updated (" + targetSection.getName() + ")",
+                    summary,
+                    "routine-slot:" + slotId + ":" + UUID.randomUUID());
+        }
+
         List<RoutineSlot> roomSlots = slotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(roomId);
         return toSlotResponse(slot, null, null, findTeacherConflictsForSlot(
                 slot.getId(), targetSection.getId(), slot.getDay(), slot.getStartTime(), slot.getEndTime(),
@@ -217,10 +239,16 @@ public class SectionRoutineService {
 
     @Transactional
     public RoutineExceptionResponse upsertException(Long roomId, Long slotId, RoutineExceptionRequest request) {
-        classrooms.requireCrMember(roomId);
+        return upsertException(roomId, slotId, request, true);
+    }
+
+    @Transactional
+    public RoutineExceptionResponse upsertException(
+            Long roomId, Long slotId, RoutineExceptionRequest request, boolean notify) {
+        ClassroomMember actor = classrooms.requireCrMember(roomId);
         var ctx = history.lock(roomId);
         RoutineSlot slot = findRoomSlot(roomId, slotId);
-        Classroom room = classrooms.requireMember(roomId).getRoom();
+        Classroom room = actor.getRoom();
 
         if (request.date().getDayOfWeek() != slot.getDay()) {
             throw new BadRequestException("Exception date " + request.date() + " must fall on " + slot.getDay());
@@ -256,11 +284,26 @@ public class SectionRoutineService {
         entity.setOverrideTeacher(overrideTeacher);
         entity.setNote(note);
 
-        RoutineException saved = exceptionRepository.save(entity);
+        RoutineException saved = exceptionRepository.saveAndFlush(entity);
         if (slot.getTeacher() != null || overrideTeacher != null) {
             cacheProxy.invalidateRoom(roomId);
         } else {
             cacheProxy.invalidateSection(roomId, slot.getSection().getId());
+        }
+        if (notify) {
+            String msg = saved.getType() == RoutineExceptionType.CANCELLED
+                    ? "Cancelled " + slot.getSubject().getCode() + " on " + saved.getExceptionDate()
+                    : "Rescheduled " + slot.getSubject().getCode() + " on " + saved.getExceptionDate()
+                            + " to " + saved.getOverrideStartTime() + "-" + saved.getOverrideEndTime();
+            notificationService.publishIfAbsent(
+                    room,
+                    slot.getSection(),
+                    actor.getUser(),
+                    "ROUTINE_EXCEPTION",
+                    "Routine exception (" + slot.getSection().getName() + ")",
+                    msg,
+                    "routine-ex:" + saved.getId() + ":" + saved.getType() + ":" + saved.getExceptionDate()
+                            + ":" + Objects.toString(saved.getOverrideStartTime(), ""));
         }
         return toExceptionResponse(saved);
     }
@@ -324,6 +367,15 @@ public class SectionRoutineService {
         }
 
         cacheProxy.invalidateRoom(roomId);
+        notificationService.publishIfAbsent(
+                actor.getRoom(),
+                plan.target(),
+                actor.getUser(),
+                "ROUTINE_COPIED",
+                "Routine copied to " + plan.target().getName(),
+                "Copied " + plan.selectedSource().size() + " slot(s) from " + plan.source().getName()
+                        + " to " + plan.target().getName(),
+                "routine-copy:" + plan.target().getId() + ":" + UUID.randomUUID());
         return buildSectionRoutine(roomId, plan.target(), null);
     }
 

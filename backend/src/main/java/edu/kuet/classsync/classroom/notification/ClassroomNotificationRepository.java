@@ -7,9 +7,12 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ClassroomNotificationRepository extends JpaRepository<ClassroomNotification, Long> {
 
-    @EntityGraph(attributePaths = {"section", "actor"})
+    @EntityGraph(attributePaths = {"section", "actor", "recipients"})
     List<ClassroomNotification> findByClassroomIdOrderByCreatedAtDescIdDesc(Long classroomId);
 
-    @EntityGraph(attributePaths = {"section", "actor"})
+    @EntityGraph(attributePaths = {"section", "actor", "recipients"})
+    List<ClassroomNotification> findByClassroomIdAndIdGreaterThanOrderByIdAsc(Long classroomId, Long afterId);
+
+    @EntityGraph(attributePaths = {"section", "actor", "recipients"})
     Optional<ClassroomNotification> findByDedupeKey(String dedupeKey);
 }

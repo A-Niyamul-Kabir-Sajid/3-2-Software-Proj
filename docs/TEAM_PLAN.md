@@ -139,15 +139,15 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [x] E3-S7 Frontend Assignments / Forms pages wired to the API
 - [x] E3-S8 Tests: 6 unit + 3 integration
 
-### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **In progress**
+### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-classroom-chat-notifications` · Status: **In review**
 
-> **Full spec:** [epics/E4-chat.md](epics/E4-chat.md)
-- [ ] E4-S1 Entity `ChatMessage` (M:1 sender) and repository — *pushed on branch, not merged yet*
-- [ ] E4-S2 WebSocket/STOMP `/ws`, topic `/topic/class`, JWT auth on CONNECT, `ChatRoom` Mediator — *pushed on branch, not merged yet*
-- [ ] E4-S3 `ChatController` REST: `GET /chat/messages` (paginated history), `DELETE /chat/messages/{id}` (ADMIN/author) — *pushed on branch, not merged yet*
-- [ ] E4-S4 Observer: publish an event when a notice or assignment is created, so the frontend gets a toast — *not started*
-- [ ] E4-S5 Frontend chat page wired (live messages, history) — *not started (page still uses mock data)*
-- [ ] E4-S6 Tests: 3 unit + 2 integration — *partial on branch: 2 unit + 1 integration*
+> **Full spec:** [epics/E4-chat.md](epics/E4-chat.md) and [epics/MULTI_CLASSROOM_PLAN.md](epics/MULTI_CLASSROOM_PLAN.md#6-finish-e4--classroom-chat-and-notifications)
+- [x] E4-S1 Entity `ChatMessage` (M:1 sender & classroom, `client_message_id` dedup) and `ChatMessageRepository` (`V016__classroom_chat_and_private_notifications.sql`)
+- [x] E4-S2 WebSocket/STOMP `/ws`, room topics `/topic/classrooms/{roomId}/chat`, `/presence`, `/notifications`, private `/user/queue/notifications`, JWT + membership auth in `StompAuthChannelInterceptor`, `ClassChatRoom` Mediator
+- [x] E4-S3 `ClassroomChatController` REST (`/api/v1/classrooms/{roomId}/chat/messages`, `?afterId=`, `DELETE`, `/online`) + legacy `/api/v1/chat/**` compatibility
+- [x] E4-S4 Observer: durable `ClassroomNotification` records written in business transactions + `AFTER_COMMIT` `WebSocketNotificationListener` / `NotificationChannel` toast fan-out & E13 private-thread filtering
+- [x] E4-S5 Frontend room chat UI (`frontend/js/chat.js` + `frontend/js/app.js`) with live messages, presence, history, toast notifications, and `?afterId=` reconnect catch-up
+- [x] E4-S6 Tests: 12 unit (`StompAuthChannelInterceptorTest`, `ClassChatRoomTest`, `WebSocketNotificationListenerTest`) + 2 integration (`ClassroomChatAndNotificationsIT`) — full suite 188/188 passed
 
 ### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **Done**
 

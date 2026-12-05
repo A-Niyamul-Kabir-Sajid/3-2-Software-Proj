@@ -163,7 +163,7 @@ curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
 `ClassFormResponse` = `{id, title, description, url, deadline, author:{id, name}, submittedByMe, submittedCount, createdAt}`.  
 `FormSubmissionResponse` = `{formId, student:{id, name}, submittedAt}`.
 
-<!-- E4: Chat (pending merge) -->
+See [Classroom Chat & Live Notifications (E4)](#classroom-chat--live-notifications-e4) below for classroom-scoped chat, presence, and live STOMP notifications (legacy `/api/v1/chat/**` routes are preserved for E4 compatibility).
 
 ## Assistant (E5)
 
@@ -230,7 +230,7 @@ Notes: `PRIVATE` threads and migrated `TEACHER_ONLY` threads are visible only to
 | POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/undo | creator + live classroom CR/TEACHER | none | 200 `ClassroomActionTransitionResponse` (`UNDONE`, correction notification) | 401, 403, 404, 409 |
 | POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/redo | creator + live classroom CR/TEACHER | none | 200 `ClassroomActionTransitionResponse` (`APPLIED`, notification) | 401, 403, 404, 409 |
 | GET | /api/v1/classrooms/{roomId}/assistant/actions?status=PENDING | approved classroom member | optional `status` | 200 `List<ClassroomActionSummary>` | 400, 401, 403 |
-| GET | /api/v1/classrooms/{roomId}/notifications | approved classroom member | none | 200 `List<ClassroomNotificationResponse>` (staff see all; students see room-wide + their section) | 401, 403 |
+| GET | /api/v1/classrooms/{roomId}/notifications?afterId | approved classroom member | optional `afterId` cursor for reconnect catch-up | 200 `List<ClassroomNotificationResponse>` (staff see all; students see room-wide + their section; E13 private notifications visible only to recipients) | 401, 403 |
 
 ## Classroom Google Drive Storage (E15)
 | Method | Path | Roles | Request | Success | Errors |
@@ -246,3 +246,16 @@ Notes: `PRIVATE` threads and migrated `TEACHER_ONLY` threads are visible only to
 | POST | /api/v1/classrooms/{roomId}/files | classroom CR, TEACHER | `multipart/form-data` (`file`), optional header `Idempotency-Key` | 201 `FileUploadResponse` (routes to Drive folder when connected, else local) | 400, 401, 403, 409 (expired/handover), 503 |
 | POST | /api/v1/classrooms/{roomId}/assignments/{id}/attachment/detach | assignment author (`CR` blocked on `TEACHER` item) | none | 200 `DetachAttachmentResponse` (`driveFileDeleted: false`, explanation) | 400, 401, 403, 404 |
 | POST | /api/v1/classrooms/{roomId}/assignments/{id}/attachment/reattach/{attachmentId} | assignment author (`CR` blocked on `TEACHER` item) | none | 200 `ClassroomAssignmentResponse` (restores link without duplicating Drive file) | 400, 401, 403, 404, 409 |
+
+## Classroom Chat & Live Notifications (E4)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/classrooms/{roomId}/chat/messages?before&afterId&size | approved classroom member | optional `before` ISO timestamp, `afterId` cursor for reconnect catch-up, `size` (default `30`) | 200 `List<ChatMessageResponse>` | 401, 403 |
+| POST | /api/v1/classrooms/{roomId}/chat/messages | approved classroom member | `{content, clientMessageId?}` | 201 `ChatMessageResponse` + `Location` (deduplicated by `clientMessageId`) | 400, 401, 403 |
+| DELETE | /api/v1/classrooms/{roomId}/chat/messages/{messageId} | author, classroom `CR`, or global `ADMIN` | none | 204 (broadcasts deletion on `/topic/classrooms/{roomId}/chat`) | 401, 403, 404 |
+| GET | /api/v1/classrooms/{roomId}/chat/online | approved classroom member | none | 200 `OnlineUsersResponse` (`{count, users}`) | 401, 403 |
+
+WebSocket / STOMP (`/ws`, SockJS):
+- `CONNECT`: validates `Authorization: Bearer <token>` in `StompAuthChannelInterceptor`.
+- `SUBSCRIBE` / `SEND`: requires approved classroom membership on `/topic/classrooms/{roomId}/chat`, `/topic/classrooms/{roomId}/presence`, `/topic/classrooms/{roomId}/notifications`, and `/app/classrooms/{roomId}/chat.send` (all sections share one classroom room).
+- Live notifications: persisted in `classroom_notifications` inside business transactions and dispatched `AFTER_COMMIT` to `/topic/classrooms/{roomId}/notifications` (room/section items) or exclusively to `/user/{email}/queue/notifications` (`/user/queue/notifications`) for E13 `PRIVATE` / `TEACHER_ONLY` comment notifications.
