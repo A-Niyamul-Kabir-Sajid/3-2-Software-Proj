@@ -21,11 +21,29 @@ Students may only ask questions; action prompts from a student get the answer "O
 
 ## Stories
 
-### E5-S1 LLM Adapter
-- `rag.llm.LlmClient` interface: `String complete(String systemPrompt, String userPrompt)`.
-- **Adapter pattern**: `GeminiLlmAdapter` (or `OpenAiLlmAdapter`) wraps the provider's HTTP API using Spring `RestClient`. It adapts the provider's request/response JSON to `LlmClient`. The key comes from env `LLM_API_KEY`, the model from `LLM_MODEL`, and the base URL from `LLM_BASE_URL`.
-- `FallbackLlmClient`: used when `LLM_API_KEY` is empty. It returns a template answer built from the top retrieved documents ("Here is what I found: …").
-- Selected via `@ConditionalOnProperty` / a config bean.
+### E5-S1 LLM Adapter (Google Gemini API)
+**Provider: Google Gemini API** (Generative Language API). Get a free API key from [Google AI Studio](https://aistudio.google.com/app/apikey). No other provider is implemented.
+
+- `rag.llm.LlmClient` interface: `String complete(String systemPrompt, String userPrompt)` and `String completeJson(String systemPrompt, String userPrompt)` (asks for a JSON-only reply, used by the intent parser).
+- **Adapter pattern**: `GeminiLlmAdapter implements LlmClient` wraps Gemini's REST API with Spring `RestClient` (no extra SDK dependency), adapting Gemini's request/response JSON to `LlmClient`:
+  - Request: `POST {GEMINI_BASE_URL}/models/{GEMINI_MODEL}:generateContent`, header `x-goog-api-key: {GEMINI_API_KEY}` (never put the key in the URL, because URLs get logged).
+  - Body:
+    ```json
+    { "systemInstruction": { "parts": [{ "text": "<system prompt>" }] },
+      "contents": [{ "role": "user", "parts": [{ "text": "<user prompt + retrieved context>" }] }],
+      "generationConfig": { "temperature": 0.2, "maxOutputTokens": 1024 } }
+    ```
+    For `completeJson`, add `"responseMimeType": "application/json"` to `generationConfig`.
+  - Response: read `candidates[0].content.parts[0].text`. If `candidates` is empty or `promptFeedback.blockReason` is set, treat it as a provider error.
+- Config (`application.properties`, all from env):
+  ```properties
+  gemini.api-key=${GEMINI_API_KEY:}
+  gemini.model=${GEMINI_MODEL:gemini-2.5-flash}
+  gemini.base-url=${GEMINI_BASE_URL:https://generativelanguage.googleapis.com/v1beta}
+  ```
+- `FallbackLlmClient`: used when `GEMINI_API_KEY` is empty (local dev without a key, CI). It returns a template answer built from the top retrieved documents ("Here is what I found: …").
+- Selected via a config bean: `GeminiLlmAdapter` if `gemini.api-key` is set, otherwise `FallbackLlmClient`. Tests override it with `FakeLlmClient`.
+- HTTP 429 (free-tier rate limit) and 5xx from Gemini are provider errors (see below). Do not retry in a loop.
 - Timeouts: connect 5 s, read 20 s. Provider errors throw a new `common.exception.ServiceUnavailableException("Assistant temporarily unavailable")`, which `GlobalExceptionHandler` maps to **503**.
 - Implementation uses Gemini `generateContent`; `.env.example` documents the optional `LLM_API_KEY`, `LLM_MODEL`, and `LLM_BASE_URL`.
 

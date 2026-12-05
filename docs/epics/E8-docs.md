@@ -25,7 +25,7 @@ A clear `README.md` on GitHub that covers everything the guideline lists under d
 6. **Design patterns**: a table of pattern → class → why (copy and verify from TEAM_PLAN §4 against the real code)
 
 ### E8-S2 Diagrams (Mermaid, rendered by GitHub)
-- **Architecture diagram**: `flowchart LR` showing Browser/PWA → Render Static Site; PWA → REST/WebSocket → Spring Boot (controllers → services → repositories) → PostgreSQL; Spring Boot → LLM API; Prometheus → `/actuator/prometheus`; Grafana → Prometheus; GitHub Actions → Render deploy hook.
+- **Architecture diagram**: `flowchart LR` showing Browser/PWA → Render Static Site; PWA → REST/WebSocket → Spring Boot (controllers → services → repositories) → PostgreSQL; Spring Boot → Google Gemini API; Prometheus → `/actuator/prometheus`; Grafana → Prometheus; GitHub Actions → Render deploy hook.
 - **ER diagram**: `erDiagram` with **all** tables from TEAM_PLAN §3, plus `attachments` and `assistant_actions`, showing cardinalities (`||--o{`, `}o--o{` for `user_roles` and `teacher_subjects`). Generate it from the actual entities and check it against them.
 - **CI/CD diagram**: feature → PR → develop → release PR → main → Actions (test → docker build → deploy) → Render.
 

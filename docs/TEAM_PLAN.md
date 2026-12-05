@@ -14,7 +14,22 @@ This plan must satisfy [PROJECT_GUIDELINE.md](PROJECT_GUIDELINE.md) (CSE 3220). 
 | **Dev2** | E2, E3, E8 | |
 | **Dev3** | E4, E5, E7 | |
 
-> Fill in the GitHub usernames: Dev1 = `________`, Dev2 = `________`, Dev3 = `________`
+> GitHub usernames: Dev1 = `A-Niyamul-Kabir-Sajid`, Dev2 = `beyonder486` (Ahmed Kaif), Dev3 = Manjar (`________`, fill in the GitHub username)
+
+### Progress snapshot (2026-12-03)
+| Epic | Owner | Status | Where the work is |
+|---|---|---|---|
+| E0 | Dev1 | Done | merged into `develop` (#1, #2, #4) |
+| E1 | Dev1 | Done | merged into `develop` (#4) |
+| E2 | Dev2 | Done | merged into `develop` (#5, #6) |
+| E3 | Dev2 | In progress, 4/8 merged | S1–S3, S8 merged (#7); S4 comments + S5 uploads pushed on `feature/E3-assignments`, PR not opened yet; S6 forms API and S7 frontend not started |
+| E4 | Dev3 | In progress, 0/6 merged | S1–S3 pushed on `feature/E4-chat` (1 commit, branched before #7, so it needs a rebase onto `develop`); S4 Observer, S5 frontend not started; S6 tests partial (2 unit + 1 IT) |
+| E5 | Dev3 | Not started | — |
+| E6 | Dev1 | Not started | CI workflow exists from E0; no Dockerfile / compose / Render yet |
+| E7 | Dev3 | Not started | — |
+| E8 | Dev2 | Not started | README is still the short E0 version |
+
+Tests on `develop`: 14 unit-test classes, 6 integration-test classes (both feature branches add more).
 
 ## 2. Architecture (summary)
 - **Backend**: Java 17, Spring Boot 3, package-by-module under `edu.kuet.classsync.*`. It exposes a REST API under `/api/v1/**` plus WebSocket (STOMP) at `/ws`.
@@ -22,6 +37,7 @@ This plan must satisfy [PROJECT_GUIDELINE.md](PROJECT_GUIDELINE.md) (CSE 3220). 
 - **Security**: Spring Security, BCrypt, JWT (stateless) and method-level security (`@PreAuthorize`).
 - **Application roles**: `ADMIN`, `CR`, `TEACHER`, `STUDENT`. These are the guideline's ADMIN/SELLER/BUYER adapted to the class domain: CR and TEACHER act as content producers, STUDENT as consumer.
 - **Frontend**: a static PWA in `frontend/` that talks to the backend only through `js/api.js`.
+- **AI assistant (E5)**: the Google Gemini API (key from Google AI Studio), called over REST behind an `LlmClient` adapter. The app falls back to a template answer when no key is set.
 - **Delivery**: Docker and docker-compose (app + PostgreSQL), GitHub Actions CI/CD, and auto-deploy to Render from `main`.
 
 ## 3. Database (target ≥ 6 tables, all relationship types)
@@ -56,7 +72,7 @@ This plan must satisfy [PROJECT_GUIDELINE.md](PROJECT_GUIDELINE.md) (CSE 3220). 
 | Abstract Factory | `StorageFactory` (local / cloud storage) | E3 |
 | Mediator | `ChatRoom` between sessions | E4 |
 | Observer | Notify on new notice/assignment | E4 |
-| Adapter | `LlmClientAdapter` (any LLM → one interface) | E5 |
+| Adapter | `GeminiLlmAdapter` (Google Gemini API → `LlmClient` interface) | E5 |
 | Facade | `RagFacade.ask()` | E5 |
 | Command | RAG actions with `undo()` after confirmation | E5 |
 
@@ -88,7 +104,7 @@ This section is the summary. **The detailed, implementable spec for each epic is
 
 **Done when**: `develop` exists, `main` and `develop` are protected, and CI runs on this PR.
 
-### E1 — Security, Users & Platform Core · **Dev1** · `feature/E1-security-core` · Status: **In review**
+### E1 — Security, Users & Platform Core · **Dev1** · `feature/E1-security-core` · Status: **Done**
 
 > **Full spec:** [epics/E1-security-core.md](epics/E1-security-core.md)
 - [x] E1-S1 PostgreSQL config with profiles (`dev`, `test` = H2, `prod`) and all credentials taken from env vars
@@ -123,15 +139,15 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [x] E3-S7 Frontend Assignments / Forms pages wired to the API
 - [x] E3-S8 Tests: 6 unit + 3 integration
 
-### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **Not done**
+### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **In progress**
 
 > **Full spec:** [epics/E4-chat.md](epics/E4-chat.md)
-- [ ] E4-S1 Entity `ChatMessage` (M:1 sender) and repository
-- [ ] E4-S2 WebSocket/STOMP `/ws`, topic `/topic/class`, JWT auth on CONNECT, `ChatRoom` Mediator
-- [ ] E4-S3 `ChatController` REST: `GET /chat/messages` (paginated history), `DELETE /chat/messages/{id}` (ADMIN/author)
-- [ ] E4-S4 Observer: publish an event when a notice or assignment is created, so the frontend gets a toast
-- [ ] E4-S5 Frontend chat page wired (live messages, history)
-- [ ] E4-S6 Tests: 3 unit + 2 integration
+- [ ] E4-S1 Entity `ChatMessage` (M:1 sender) and repository — *pushed on branch, not merged yet*
+- [ ] E4-S2 WebSocket/STOMP `/ws`, topic `/topic/class`, JWT auth on CONNECT, `ChatRoom` Mediator — *pushed on branch, not merged yet*
+- [ ] E4-S3 `ChatController` REST: `GET /chat/messages` (paginated history), `DELETE /chat/messages/{id}` (ADMIN/author) — *pushed on branch, not merged yet*
+- [ ] E4-S4 Observer: publish an event when a notice or assignment is created, so the frontend gets a toast — *not started*
+- [ ] E4-S5 Frontend chat page wired (live messages, history) — *not started (page still uses mock data)*
+- [ ] E4-S6 Tests: 3 unit + 2 integration — *partial on branch: 2 unit + 1 integration*
 
 ### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **Done**
 

@@ -56,10 +56,10 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | Epic | Title | Owner | Branch | Status |
 |---|---|---|---|---|
 | E0 | Project Setup & Git Workflow | Dev1 | `feature/E0-project-setup`, `feature/E0-followup` | Done |
-| E1 | Security, Users & Platform Core | Dev1 | `feature/E1-security-core` | In review |
+| E1 | Security, Users & Platform Core | Dev1 | `feature/E1-security-core` | Done |
 | E2 | Routine & Notices | Dev2 | `feature/E2-routine-notices` | Done |
 | E3 | Assignments, Forms, Comments & Uploads | Dev2 | `feature/E3-assignments` | Done |
-| E4 | Group Chat & Notifications | Dev3 | `feature/E4-chat` | Not done |
+| E4 | Group Chat & Notifications | Dev3 | `feature/E4-chat` | In progress |
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
 | E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
