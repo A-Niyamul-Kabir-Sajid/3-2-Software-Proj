@@ -11,13 +11,22 @@ import org.springframework.data.repository.query.Param;
 public interface NoticeRepository extends JpaRepository<Notice, Long> {
 
     @EntityGraph(attributePaths = "author")
+    @Query("select n from Notice n where n.classroom is null")
     Page<Notice> findAllBy(Pageable pageable);
 
     @EntityGraph(attributePaths = "author")
     @Query("""
             SELECT n FROM Notice n
-            WHERE LOWER(n.title) LIKE :pattern
-               OR LOWER(COALESCE(n.body, '')) LIKE :pattern
+            WHERE n.classroom is null AND (LOWER(n.title) LIKE :pattern
+               OR LOWER(COALESCE(n.body, '')) LIKE :pattern)
             """)
     Page<Notice> search(@Param("pattern") String pattern, Pageable pageable);
+
+    java.util.List<Notice> findByClassroomIsNull();
+
+    @EntityGraph(attributePaths = "author")
+    @Query("select n from Notice n where n.classroom.id = :room and (lower(n.title) like :pattern or lower(coalesce(n.body, '')) like :pattern) order by n.pinned desc, n.id desc")
+    Page<Notice> inRoom(@Param("room") Long room, @Param("pattern") String pattern, Pageable pageable);
+
+    java.util.Optional<Notice> findByIdAndClassroomId(Long id, Long roomId);
 }

@@ -36,6 +36,7 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService, TokenBlacklistService blacklist,
                                             AppUserDetailsService userDetailsService,
+                                            edu.kuet.classsync.classroom.LegacyClassroomAccess legacy,
                                             RestAuthenticationEntryPoint entryPoint,
                                             RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         http
@@ -51,6 +52,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
                 .requestMatchers(PUBLIC_PATHS).permitAll()
                 .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/v1/classrooms", "/api/v1/classrooms/**", "/api/v1/auth/**").authenticated()
+                .requestMatchers("/api/v1/**").access((actor, request) ->
+                        new org.springframework.security.authorization.AuthorizationDecision(legacy.allows(actor.get())))
                 .anyRequest().authenticated())
             .addFilterBefore(new JwtAuthenticationFilter(jwtService, blacklist, userDetailsService),
                     UsernamePasswordAuthenticationFilter.class);

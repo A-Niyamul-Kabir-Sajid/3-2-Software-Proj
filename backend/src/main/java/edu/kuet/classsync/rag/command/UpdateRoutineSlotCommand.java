@@ -51,11 +51,11 @@ public class UpdateRoutineSlotCommand implements AssistantCommand {
 
     @Override
     public Object execute() {
-        return routineService.updateSlot(slotId, after);
+        return routineService.updateMatching(slotId, before, after);
     }
 
     @Override
     public void undo() {
-        routineService.updateSlot(slotId, before);
+        routineService.updateMatching(slotId, after, before);
     }
 }

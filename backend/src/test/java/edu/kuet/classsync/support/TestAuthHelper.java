@@ -19,9 +19,12 @@ public class TestAuthHelper {
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final edu.kuet.classsync.classroom.LegacyRoomFixture legacyRoom;
 
     public TestAuthHelper(UserRepository userRepository, RoleRepository roleRepository,
-                          PasswordEncoder passwordEncoder, JwtService jwtService) {
+                          PasswordEncoder passwordEncoder, JwtService jwtService,
+                          edu.kuet.classsync.classroom.LegacyRoomFixture legacyRoom) {
+        this.legacyRoom = legacyRoom;
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
@@ -44,10 +47,11 @@ public class TestAuthHelper {
 
     /** "Bearer &lt;jwt&gt;" for a brand-new user with the given role. */
     public String bearer(RoleName role) {
-        return "Bearer " + tokenFor(createUser(role));
+        return bearer(createUser(role));
     }
 
     public String bearer(User user) {
+        legacyRoom.enroll(user);
         return "Bearer " + tokenFor(user);
     }
 }

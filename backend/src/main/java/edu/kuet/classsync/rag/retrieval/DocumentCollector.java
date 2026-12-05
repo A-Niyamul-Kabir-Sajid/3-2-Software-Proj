@@ -38,7 +38,7 @@ public class DocumentCollector {
     @Transactional(readOnly = true)
     public List<Document> collect() {
         List<Document> documents = new ArrayList<>();
-        for (Notice notice : noticeRepository.findAll()) {
+        for (Notice notice : noticeRepository.findByClassroomIsNull()) {
             documents.add(new Document(SourceType.NOTICE, notice.getId(), notice.getTitle(),
                     normalize(notice.getBody())));
         }

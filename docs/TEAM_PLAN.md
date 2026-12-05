@@ -189,7 +189,24 @@ This section is the summary. **The detailed, implementable spec for each epic is
 
 ---
 
+### E9 — Classroom membership and onboarding · Status: **In progress**
+
+- [x] Create rooms, request student admission, accept requests as the room CR, and appoint CRs.
+- [x] Select an approved room and section; rotate student keys and issue expiring, revocable teacher invitations.
+- [x] Scope new room notice publication, search and reads to approved members.
+- [x] Restrict legacy coursework, attachments, routines and assistant routes to approved legacy-room members; keep those modules unavailable in new rooms.
+- [x] Rehearse V009 on isolated PostgreSQL demo data; verify the two-room approval journey in Edge.
+- [ ] Before production rollout, approve the actual legacy roster, back up production and rehearse against its restored copy.
+
+Record implementation differences and acceptance evidence in the [multi-classroom plan](epics/MULTI_CLASSROOM_PLAN.md).
+
 ## 7. Suggested order
+
+### E10 — Action history and undo/redo
+
+- Persistent routine snapshots and operation grouping are implemented locally on the E9 baseline.
+- CRs preview and reverse their own routine changes. Existing assistant routine commands participate when applied and recheck the slot before modifying it.
+- Production rollout and the E11 multi-section copy workflow remain separate. See [E10 acceptance criteria](epics/MULTI_CLASSROOM_PLAN.md).
 1. **E0** (blocks everything) →
 2. **E1** (security and core, which blocks every API epic) →
 3. **E2, E3, E4** in parallel (E6-S1/S2 Docker can start in parallel) →

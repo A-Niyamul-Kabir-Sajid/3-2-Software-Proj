@@ -81,7 +81,7 @@ public class NoticeService {
     }
 
     private Notice find(Long id) {
-        return noticeRepository.findById(id)
+        return noticeRepository.findById(id).filter(Notice::isLegacy)
                 .orElseThrow(() -> new ResourceNotFoundException("Notice", id));
     }
 

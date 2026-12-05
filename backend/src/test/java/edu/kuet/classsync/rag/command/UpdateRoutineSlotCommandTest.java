@@ -29,8 +29,8 @@ class UpdateRoutineSlotCommandTest {
         command.execute();
         command.undo();
 
-        verify(routineService).updateSlot(9L, after);
-        verify(routineService).updateSlot(9L, before);
+        verify(routineService).updateMatching(9L, before, after);
+        verify(routineService).updateMatching(9L, after, before);
         verifyNoMoreInteractions(routineService);
     }
 }

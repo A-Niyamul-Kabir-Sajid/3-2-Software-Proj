@@ -5,6 +5,28 @@ Base URL: `/api/v1`. Send `Authorization: Bearer <jwt>` except on public endpoin
 Each epic appends its endpoints here in the same PR that adds them.
 
 ## Common
+
+### E9 classroom routes
+
+Historical content routes (including files, assignments, comments, forms, routines, subjects, notices and the assistant) require approved membership in the designated legacy classroom. The existing role and authorship checks still apply. Classroom membership elsewhere cannot open those routes.
+
+All paths below are relative to `/api/v1/classrooms` and require login. Classroom roles come from the membership in the addressed room.
+
+| Method and path | Behavior |
+|---|---|
+| GET / · POST / | List own memberships, including pending requests; create with `{name, role}` as CR or TEACHER. |
+| POST /join | Submit `{key}` for CR approval. Repeating a request preserves its status. |
+| GET /{roomId} | Approved member's workspace, available sections and selected section. |
+| GET /{roomId}/requests · POST /{roomId}/requests/{userId}/approve | Room CR lists and accepts student requests. |
+| POST /{roomId}/representatives | Appoint with `{email}`; teacher creators can appoint a CR, and CRs can promote approved members. |
+| POST /{roomId}/sections · POST /{roomId}/sections/{sectionId}/select | Managers add a named section with `{name}`; approved members select a section belonging to this room. |
+| POST /{roomId}/student-key/rotate | Room CR replaces the student key. |
+| POST /{roomId}/teacher-invite · POST /{roomId}/teacher-invite/revoke | Room CR issues a 24-hour single-use link token or revokes it. |
+| POST /teacher-invite/redeem | Signed-in user redeems `{key}` for teacher membership. |
+| GET /{roomId}/notices · GET /{roomId}/notices/{id} | Approved members list/search with optional `q`, `page`, `size`, or read one notice. |
+| POST /{roomId}/notices | Room CR or teacher publishes with `{title, body, pinned}`; returns 201. |
+
+### Health
 | Method | Path | Roles | Request | Success | Errors |
 |---|---|---|---|---|---|
 | GET | /api/v1/health | public | none | 200 `{status:"UP"}` | none |
@@ -76,6 +98,8 @@ curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
 | PUT | /api/v1/routine/slots/{id} | CR | `{day, startTime, endTime, room, subjectId, teacherId?}` | 200 `RoutineSlotResponse` | 400, 401, 403, 404, 409 (overlap) |
 | DELETE | /api/v1/routine/slots/{id} | CR | none | 204 | 401, 403, 404 |
 | POST | /api/v1/routine/undo | CR | none | 200 `RoutineResponse` | 401, 403, 409 (`"Nothing to undo"`) |
+| GET | /api/v1/routine/history | Approved legacy CR | none | Own routine changes, newest first, with before/after, operation ID, state and revision | 401, 403 |
+| POST | /api/v1/routine/history/{id}/undo or /redo | Approved legacy CR and change creator | `{"revision":0}` from the preview | Updated week. A retry with the same revision after success returns the current week. | 403 membership/role, 404 other actor, 409 stale revision, newer edit, superseded redo or overlap |
 
 ## Notices (E2)
 | Method | Path | Roles | Request | Success | Errors |

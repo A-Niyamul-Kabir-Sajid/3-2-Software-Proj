@@ -104,7 +104,7 @@ public class AssistantActionService {
     }
 
     private AssistantAction ownedAction(Long id, User user) {
-        AssistantAction action = actionRepository.findById(id)
+        AssistantAction action = actionRepository.findLockedById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("AssistantAction", id));
         if (!Objects.equals(action.getCreatedBy().getId(), user.getId())) {
             throw new ForbiddenOperationException("Only the action creator can change this assistant action");

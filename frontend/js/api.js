@@ -23,7 +23,7 @@
 
   const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
-  function clearSession() { store.del(KEYS.token); store.del(KEYS.user); }
+  function clearSession() { store.del(KEYS.token); store.del(KEYS.user); store.del(KEYS.queue); }
 
   async function send(method, path, body, opts = {}) {
     const headers = {};
@@ -53,7 +53,7 @@
   // ---- offline write queue (replayed in order when the browser comes back online) ----
   function enqueue(item) {
     const q = store.get(KEYS.queue) || [];
-    q.push({ ...item, at: Date.now() });
+    q.push({ ...item, id: crypto.randomUUID(), userId: store.get(KEYS.user)?.id, at: Date.now() });
     store.set(KEYS.queue, q);
     emit('api:queued', { size: q.length });
   }
@@ -66,13 +66,20 @@
       let q = store.get(KEYS.queue) || [];
       while (q.length) {
         const item = q[0];
+        const userId = store.get(KEYS.user)?.id;
+        if (!userId || item.userId !== userId) {
+          q = q.slice(1);
+          store.set(KEYS.queue, q);
+          continue;
+        }
         try {
           await send(item.method, item.path, item.body, { queueable: false });
         } catch (err) {
           if (err.status === 0) break;          // still offline: keep the rest for later
           emit('api:sync-failed', { item, error: err.message }); // server rejected it: drop it
         }
-        q = q.slice(1);
+        if (store.get(KEYS.user)?.id !== userId) break;
+        q = (store.get(KEYS.queue) || []).filter(entry => entry.id !== item.id);
         store.set(KEYS.queue, q);
       }
       emit('api:synced', { remaining: q.length });

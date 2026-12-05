@@ -60,6 +60,22 @@ public class RoutineController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/history")
+    @PreAuthorize("hasRole('CR')")
+    public java.util.List<edu.kuet.classsync.routine.history.RoutineHistory.Preview> history() {
+        return routineService.history();
+    }
+
+    public record Transition(@jakarta.validation.constraints.NotNull Long revision) {}
+
+    @PostMapping("/history/{id}/{direction:undo|redo}")
+    @PreAuthorize("hasRole('CR')")
+    public RoutineResponse transition(@PathVariable Long id, @PathVariable String direction,
+                                      @Valid @RequestBody Transition input) {
+        routineService.transition(id, input.revision(), direction.equals("redo"));
+        return queryService.getWeek();
+    }
+
     @PostMapping("/undo")
     @PreAuthorize("hasRole('CR')")
     public RoutineResponse undo() {

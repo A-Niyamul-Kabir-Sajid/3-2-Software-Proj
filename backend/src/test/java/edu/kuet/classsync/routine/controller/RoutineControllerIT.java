@@ -83,6 +83,34 @@ class RoutineControllerIT {
     }
 
     @Test
+    void anotherEditorsWriteConflictsAndPermissionLossBlocksUndo() throws Exception {
+        User owner = auth.createUser(RoleName.CR);
+        String first = auth.bearer(owner);
+        String second = auth.bearer(RoleName.CR);
+        String request = """
+                {"day":"MONDAY","startTime":"08:00","endTime":"08:50","room":"A","subjectId":%d}
+                """.formatted(subject.getId());
+        String created = mvc.perform(post("/api/v1/routine/slots").header(HttpHeaders.AUTHORIZATION, first)
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        int slot = JsonPath.read(created, "$.id");
+        String preview = mvc.perform(get("/api/v1/routine/history").header(HttpHeaders.AUTHORIZATION, first))
+                .andReturn().getResponse().getContentAsString();
+        int id = JsonPath.read(preview, "$[0].id");
+        String undo = "/api/v1/routine/history/" + id + "/undo";
+        mvc.perform(put("/api/v1/routine/slots/" + slot).header(HttpHeaders.AUTHORIZATION, second)
+                .contentType(MediaType.APPLICATION_JSON).content(request.replace("\"A\"", "\"B\"")))
+                .andExpect(status().isOk());
+        mvc.perform(post(undo).header(HttpHeaders.AUTHORIZATION, first)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0}")).andExpect(status().isConflict());
+        jdbc.update("update classroom_member set approved=false where user_id=?", owner.getId());
+        mvc.perform(post(undo).header(HttpHeaders.AUTHORIZATION, first)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0}")).andExpect(status().isForbidden());
+    }
+
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Test
     void createSlot_asStudent_returns403() throws Exception {
         mvc.perform(post("/api/v1/routine/slots")
                         .header(HttpHeaders.AUTHORIZATION, auth.bearer(RoleName.STUDENT))
@@ -157,12 +185,27 @@ class RoutineControllerIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalSlots").value(0));
 
+        String preview = mvc.perform(get("/api/v1/routine/history").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(jsonPath("$[0].slotId").value(slotId)).andReturn().getResponse().getContentAsString();
+        Integer changeId = JsonPath.read(preview, "$[0].id");
+        String transition = "/api/v1/routine/history/" + changeId;
+        mvc.perform(post(transition + "/undo").header(HttpHeaders.AUTHORIZATION, auth.bearer(RoleName.CR))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0}")).andExpect(status().isNotFound());
         // Undo delete -> restores room 405
         mvc.perform(post("/api/v1/routine/undo").header(HttpHeaders.AUTHORIZATION, crBearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalSlots").value(1))
                 .andExpect(jsonPath("$.days[0].slots[0].room").value("405"));
 
+        // Retry the same undo, then redo and undo the deletion again; the original ID survives.
+        mvc.perform(post(transition + "/undo").header(HttpHeaders.AUTHORIZATION, crBearer)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0}")).andExpect(status().isOk());
+        mvc.perform(post(transition + "/redo").header(HttpHeaders.AUTHORIZATION, crBearer)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalSlots").value(0));
+        mvc.perform(post(transition + "/undo").header(HttpHeaders.AUTHORIZATION, crBearer)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"revision\":2}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.days[0].slots[0].id").value(slotId));
         // Undo update -> restores room 204
         mvc.perform(post("/api/v1/routine/undo").header(HttpHeaders.AUTHORIZATION, crBearer))
                 .andExpect(status().isOk())
