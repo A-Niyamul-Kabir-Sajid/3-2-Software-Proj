@@ -30,14 +30,28 @@ Each epic appends its endpoints here in the same PR that adds them.
 
 `PageResponse<T>` = `{content:[…], number, size, totalElements, totalPages}`.
 
-### curl examples
+### Quick curl examples
 ```bash
 API=http://localhost:8080/api/v1
+
+# 1. Register as CR and login
 curl -X POST $API/auth/register -H 'Content-Type: application/json' \
      -d '{"name":"Rafi","email":"rafi@kuet.ac.bd","password":"secret123","role":"CR"}'
 TOKEN=$(curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
      -d '{"email":"rafi@kuet.ac.bd","password":"secret123"}' | jq -r .token)
+
+# 2. Check current profile
 curl $API/auth/me -H "Authorization: Bearer $TOKEN"
+
+# 3. Create a notice using the JWT token
+curl -X POST $API/notices -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"title":"CT-2 Tomorrow","body":"CSE 3220 at 10:00 AM in Room 301","pinned":true}'
+
+# 4. Ask the AI (RAG) assistant
+curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"prompt":"When is CT-2?"}'
 ```
 
 <!-- E2: Subjects, Routine, Notices -->
@@ -125,16 +139,16 @@ curl $API/auth/me -H "Authorization: Bearer $TOKEN"
 `ClassFormResponse` = `{id, title, description, url, deadline, author:{id, name}, submittedByMe, submittedCount, createdAt}`.  
 `FormSubmissionResponse` = `{formId, student:{id, name}, submittedAt}`.
 
-<!-- E4: Chat · E5: Assistant -->
+<!-- E4: Chat (pending merge) -->
 
 ## Assistant (E5)
 
 | Method | Path | Roles | Request | Success | Errors |
 |---|---|---|---|---|---|
 | POST | /api/v1/assistant/ask | authenticated | `{"prompt":"When is the quiz?"}` | 200 `AssistantReply` (`ANSWER`, `CLARIFY`, or `CONFIRM`) | 400 (blank/long prompt), 401, 503 (configured LLM unavailable) |
-| POST | /api/v1/assistant/actions/{id}/confirm | CR, TEACHER; action creator | none | 200 `{status:"APPLIED", result}` | 403, 404, 409 |
-| POST | /api/v1/assistant/actions/{id}/cancel | action creator | none | 200 `{status:"CANCELLED"}` | 403, 404, 409 |
-| POST | /api/v1/assistant/actions/{id}/undo | CR, TEACHER; action creator | none | 200 `{status:"UNDONE"}` | 403, 404, 409 |
-| GET | /api/v1/assistant/actions?status=PENDING | CR, TEACHER | optional status (`PENDING` by default) | 200 list of the caller's actions | 400 (invalid status), 403 |
+| POST | /api/v1/assistant/actions/{id}/confirm | CR, TEACHER; action creator | none | 200 `{status:"APPLIED", result}` | 401, 403, 404, 409 |
+| POST | /api/v1/assistant/actions/{id}/cancel | action creator | none | 200 `{status:"CANCELLED"}` | 401, 403, 404, 409 |
+| POST | /api/v1/assistant/actions/{id}/undo | CR, TEACHER; action creator | none | 200 `{status:"UNDONE"}` | 401, 403, 404, 409 |
+| GET | /api/v1/assistant/actions?status=PENDING | CR, TEACHER | optional status (`PENDING` by default) | 200 list of the caller's actions | 400 (invalid status), 401, 403 |
 
 `AssistantReply` = `{type, message, sources:[{type,id,title}], action}`. Question replies use `ANSWER` with source citations; unclear action requests use `CLARIFY`; supported action requests use `CONFIRM` with `{id,summary,before,after}`. Changes are persisted as PENDING and execute only after confirmation. Action status transitions are PENDING → APPLIED or CANCELLED, then APPLIED → UNDONE. When `LLM_API_KEY` is blank, the assistant returns a deterministic fallback answer assembled from matching class documents. Gemini uses `LLM_MODEL` and `LLM_BASE_URL`; optional values are listed in `.env.example`.

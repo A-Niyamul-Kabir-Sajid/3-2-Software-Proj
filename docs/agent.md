@@ -58,12 +58,12 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E0 | Project Setup & Git Workflow | Dev1 | `feature/E0-project-setup`, `feature/E0-followup` | Done |
 | E1 | Security, Users & Platform Core | Dev1 | `feature/E1-security-core` | In review |
 | E2 | Routine & Notices | Dev2 | `feature/E2-routine-notices` | Done |
-| E3 | Assignments, Forms, Comments & Uploads | Dev2 | `feature/E3-assignments` | In review |
+| E3 | Assignments, Forms, Comments & Uploads | Dev2 | `feature/E3-assignments` | Done |
 | E4 | Group Chat & Notifications | Dev3 | `feature/E4-chat` | Not done |
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
 | E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
-| E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | Not done |
+| E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In progress |
 
 ## 5. Test count tracker
 | | Target | Current |
@@ -83,3 +83,4 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 - E3: `SubjectService.delete` now checks both `routine_slots` and `assignments`; `PostFactory` moved to `common.pattern`; `CommentVisibilityConfig` wires `Map<CommentVisibility, CommentVisibilityStrategy>`; local file uploads store under `app.upload.dir` (20MB servlet limit, 10MB `FileSizeValidator`, `CloudStorageFactory` stubbed for future S3).
 - E5: Assistant Q&A uses a Gemini `LlmClient` adapter or deterministic no-key fallback and on-demand keyword retrieval from notices, published assignments, and routines. Rule-based commands create persisted pending actions; only their creator can confirm/cancel/undo, with CR/Teacher role checks on mutations and source-backed replies in the frontend.
 - E5-S4/S6: focused tests cover action parsing and clarification, routine command undo, lifecycle conflicts, notice creation/undo, role enforcement, and the controller routes.
+- E8 (S1–S3): `README.md` expanded with Live URLs placeholders, team/roles, features, verified design-pattern map, Mermaid Architecture/ER/CI-CD diagrams, and API overview; `docs/API.md` expanded with notice/assistant `curl` examples and audited against merged E1/E2/E3/E5 endpoints (E4/E6/E7 slots marked pending merge/deployment for E8-S4/S5 + final pass).
