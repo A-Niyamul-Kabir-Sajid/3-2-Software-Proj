@@ -97,6 +97,24 @@ class ClassroomAssistantControllerIT {
     }
 
     @Test
+    void tomorrowScheduleUsesRequestedSectionAndLocalDate() throws Exception {
+        RoomFixture fx = createRoom();
+        long b = addSection(fx.roomId(), fx.crBearer(), "SEC - B");
+        long subject = createSubject(fx.roomId(), fx.crBearer(), "CSE3301", "Networks");
+        createSlot(fx.roomId(), fx.crBearer(), b, DayOfWeek.WEDNESDAY, "09:00", "10:00", "302", subject, fx.sadia().getId());
+        createSlot(fx.roomId(), fx.crBearer(), b, DayOfWeek.THURSDAY, "11:00", "12:00", "303", subject, fx.sadia().getId());
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"What is the schedule of tomorrow of section B","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("SEC - B - WEDNESDAY, 2026-12-09")))
+                .andExpect(jsonPath("$.message").value(containsString("09:00-10:00")))
+                .andExpect(jsonPath("$.message").value(not(containsString("11:00"))));
+    }
+
+    @Test
     void teacherCourseworkBatch_previewCancelConfirmIdempotentUndoAndRedo() throws Exception {
         RoomFixture fx = createRoom();
         long formId = createForm(fx.roomId(), fx.sadiaBearer(), "Lab Feedback Form", "https://forms.example/old");

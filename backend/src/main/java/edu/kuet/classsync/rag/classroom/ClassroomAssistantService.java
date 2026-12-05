@@ -243,7 +243,8 @@ public class ClassroomAssistantService {
         ParsedClassroomIntent intent = intentParser.parse(prompt, clock, zone);
 
         if (intent.type() == ClassroomIntentType.QUESTION) {
-            return answerQuestion(roomId, actor.getUser(), prompt);
+            ClassroomAssistantReply schedule = datedSchedule(roomId, prompt, zone);
+            return schedule != null ? schedule : answerQuestion(roomId, actor.getUser(), prompt);
         }
         if (intent.type() == ClassroomIntentType.CLARIFY) {
             return new ClassroomAssistantReply(AssistantReply.Type.CLARIFY, intent.clarification(), List.of(), null);
@@ -486,6 +487,36 @@ public class ClassroomAssistantService {
     }
 
     // ---- Question Answering ----
+
+    private ClassroomAssistantReply datedSchedule(Long roomId, String prompt, ZoneId zone) {
+        String question = prompt.toLowerCase(java.util.Locale.ROOT);
+        if (!question.matches("(?s).*\\b(schedule|routine|classes|timetable)\\b.*")) return null;
+        LocalDate date = LocalDate.now(clock.withZone(zone));
+        if (question.matches("(?s).*\\btomorrow\\b.*")) date = date.plusDays(1);
+        else if (!question.matches("(?s).*\\btoday\\b.*")) return null;
+
+        Long sectionId = null;
+        var requested = java.util.regex.Pattern.compile("\\bsec(?:tion)?\\s*[-:]?\\s+([a-z0-9]+)\\b").matcher(question);
+        if (requested.find()) {
+            String name = requested.group(1);
+            var section = classrooms.listSections(roomId).stream().filter(s ->
+                    s.getName().replaceFirst("(?i)^sec(?:tion)?\\s*[-:]?\\s*", "").trim().equalsIgnoreCase(name)).findFirst();
+            if (section.isEmpty()) return clarify("Which classroom section do you mean?");
+            sectionId = section.get().getId();
+        }
+        var routine = routineService.getSectionRoutine(roomId, sectionId, date);
+        DayOfWeek day = date.getDayOfWeek();
+        var slots = routine.days().stream().filter(group -> group.day() == day)
+                .flatMap(group -> group.slots().stream()).filter(slot -> !slot.cancelled()).toList();
+        String heading = routine.sectionName() + " - " + day + ", " + date;
+        String answer = slots.stream().map(slot -> "- " + slot.start() + "-" + slot.end() + "  "
+                + slot.subject().code() + " " + slot.subject().title() + ", room " + slot.room()
+                + (slot.teacher() == null ? "" : ", " + slot.teacher().name())).collect(Collectors.joining("\n"));
+        return new ClassroomAssistantReply(AssistantReply.Type.ANSWER,
+                heading + "\n" + (slots.isEmpty() ? "No classes scheduled." : answer),
+                List.of(new AssistantSource(edu.kuet.classsync.rag.retrieval.Document.SourceType.ROUTINE,
+                        routine.sectionId(), heading)), null);
+    }
 
     private ClassroomAssistantReply answerQuestion(Long roomId, User viewer, String prompt) {
         List<Document> docs = documentCollector.collectForClassroom(roomId, viewer);

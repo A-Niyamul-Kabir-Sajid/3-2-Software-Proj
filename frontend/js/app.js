@@ -310,8 +310,12 @@
     const teaching = workspace.teaching;
     const secFilterOpts = `<option value="">All sections</option>` + (sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSectionId || '') ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
     const subjFilterOpts = `<option value="">All subjects</option><option value="__NONE__" ${workspace.feedNoSubject ? 'selected' : ''}>No subject</option>` + (meta.subjects || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSubjectId || '') ? 'selected' : ''}>${esc(s.code)} — ${esc(s.title)}</option>`).join('');
-    const tagSecChecks = (sections || []).map(s => `<label style="font-size:.85rem"><input type="checkbox" name="sectionIds" value="${s.id}"> ${esc(s.name)}</label>`).join('');
-    const tagSubjChecks = (meta.subjects || []).map(s => `<label style="font-size:.85rem"><input type="checkbox" name="subjectIds" value="${s.id}"> ${esc(s.code)}</label>`).join('');
+    const tagPicker = (name, label, options) => `<div class="tag-picker">
+      <details><summary>${label}</summary><input type="search" placeholder="Find a tag" aria-label="Search ${label}">
+      <div class="tag-options">${options.map(([id, text]) => `<label><input type="checkbox" name="${name}" value="${id}"> ${esc(text)}</label>`).join('')}</div></details>
+      <div class="selected-tags" aria-label="Selected ${label}"></div></div>`;
+    const tagSecChecks = tagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]));
+    const tagSubjChecks = tagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code]));
 
     const feedHtml = feed.map(item => {
       if (item.type === 'POLL' && item.poll) return renderPollBlock(item.poll, room);
@@ -432,7 +436,7 @@
     const routine = workspace.routine;
     const meta = workspace.routineMeta || { sections: sections || [], subjects: [], teachers: [] };
     const activeSecId = workspace.routineSectionId || (routine && routine.sectionId) || selectedSection || (sections[0] && sections[0].id) || '';
-    const secOptions = (sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(activeSecId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    const sectionTabs = sections.map(s => `<button type="button" class="btn sm ${String(s.id) === String(activeSecId) ? '' : 'ghost'}" aria-pressed="${String(s.id) === String(activeSecId)}" data-routine-section="${s.id}">${esc(s.name)}</button>`).join('');
     const subjOptions = (meta.subjects || []).map(s => `<option value="${s.id}">${esc(s.code)} — ${esc(s.title)}</option>`).join('');
     const teacherOptions = `<option value="">Unassigned</option>` + (meta.teachers || []).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
 
@@ -442,28 +446,44 @@
           `${esc(c.teacherName)} (${esc(c.day)} ${esc(c.start)}–${esc(c.end)}) also in ${esc(c.conflictingSectionName)} (${esc(c.subjectCode)})`).join(' · ')}</div>`
       : '';
 
-    const daysHtml = routine && (routine.days || []).length
-      ? routine.days.map(dg => `<article class="card" style="margin-top:10px">
-          <h3>${esc(DAY_SHORT[dg.day] || dg.day)}${dg.date ? ' · ' + esc(dg.date) : ''}</h3>
-          ${(dg.slots || []).map(s => {
+    const days = routine?.days || [];
+    const times = [...new Set(days.flatMap(d => d.slots.map(s => s.start)))].sort();
+    const slotCell = s => {
             const exBadge = s.cancelled ? ' <span class="badge">CANCELLED</span>'
               : (s.exception ? ' <span class="badge">RESCHEDULED</span>' : '');
             const rowConflicts = (s.teacherConflicts || []).length
               ? `<p class="err">Teacher clash with ${s.teacherConflicts.map(c => esc(c.conflictingSectionName) + ' ' + esc(c.start) + '–' + esc(c.end)).join(', ')}</p>` : '';
             return `<div class="slot-item" style="margin-top:8px">
               <b>${esc(s.subject.code)}</b> · ${esc(s.start)}–${esc(s.end)} · Rm ${esc(s.room)}${s.teacher ? ' · ' + esc(s.teacher.name) : ''}${exBadge}
-              ${s.exception && s.exception.note ? `<div class="sub">${esc(s.exception.note)}</div>` : ''}
+              ${s.exception && s.exception.note ? `<div class="sub">${esc(s.exception.note)}</div></details>` : ''}
               ${rowConflicts}
-              ${isRoomCr ? `<div class="row-wrap" style="margin-top:6px">
+              ${isRoomCr ? `<details><summary>Manage slot</summary><div class="row-wrap">
                 <button class="btn sm ghost" type="button" data-sec-edit-slot="${s.id}">Edit</button>
                 <button class="btn sm ghost" type="button" data-sec-exc-slot="${s.id}">Date exception</button>
                 ${s.exception ? `<button class="btn sm ghost" type="button" data-sec-del-exc="${s.exception.id}">Clear exception</button>` : ''}
                 <button class="btn sm danger" type="button" data-sec-del-slot="${s.id}">Delete</button>
-              </div>` : ''}
+              </div></details>` : ''}
             </div>`;
-          }).join('')}
-        </article>`).join('')
-      : '<p class="sub" style="margin-top:10px">No slots scheduled for this section.</p>';
+    };
+    const dayCells = slots => {
+      const cells = [];
+      for (let column = 0; column < times.length;) {
+        const starting = slots.filter(slot => slot.start === times[column]);
+        let span = 1;
+        while (starting.length && column + span < times.length &&
+               starting.every(slot => slot.end > times[column + span]) &&
+               !slots.some(slot => slot.start === times[column + span])) span++;
+        cells.push(`<td colspan="${span}">${starting.map(slotCell).join('')}</td>`);
+        column += span;
+      }
+      return cells.join('');
+    };
+    const daysHtml = times.length ? `<div class="routine-scroll"><table class="room-grid">
+      <caption>${esc(routine.sectionName)} timetable</caption><thead><tr><th scope="col">Day</th>
+      ${times.map(t => `<th scope="col">${esc(t)}</th>`).join('')}</tr></thead><tbody>
+      ${days.map(day => `<tr><th scope="row">${esc(DAY_SHORT[day.day])} ${esc(day.date || '')}</th>
+        ${dayCells(day.slots)}</tr>`).join('')}
+      </tbody></table></div>` : '<p class="sub">No slots scheduled for this section.</p>';
 
     const editingSlot = workspace.editSlotId && routine
       ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.editSlotId))
@@ -476,7 +496,7 @@
     return `<section style="margin-top:24px">
       <h2>Section routine${routine ? ` — ${esc(routine.sectionName)}` : ''}</h2>
       <div class="row-wrap" style="align-items:end;margin-top:8px">
-        <label>Section <select id="roomRoutineSection">${secOptions}</select></label>
+        <div class="row-wrap" role="group" aria-label="Routine sections">${sectionTabs}</div>
         <label>Week of <input id="roomRoutineWeek" type="date" value="${esc(workspace.routineWeekOf || '')}"></label>
         <button class="btn sm ghost" type="button" id="roomRoutineTemplate">Recurring view</button>
         ${isRoomCr ? '<button class="btn sm ghost" type="button" id="roomRoutineHistory">Action history</button>' : ''}
@@ -552,6 +572,28 @@
     </section>`;
   }
 
+  function formatAssistantAnswer(text) {
+    const blocks = [];
+    let bullets = [];
+    const flush = () => {
+      if (bullets.length) blocks.push('<ul>' + bullets.join('') + '</ul>');
+      bullets = [];
+    };
+    for (const line of String(text ?? '').split(/\r?\n/)) {
+      const safe = esc(line.trim()).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      if (/^[-*]\s/.test(safe)) {
+        bullets.push('<li>' + safe.slice(2) + '</li>');
+      } else {
+        flush();
+        if (safe) blocks.push(/^#{1,6}\s/.test(safe)
+          ? '<p><strong>' + safe.replace(/^#{1,6}\s+/, '') + '</strong></p>'
+          : '<p>' + safe + '</p>');
+      }
+    }
+    flush();
+    return blocks.join('');
+  }
+
   function renderRoomAssistantMessage(item) {
     if (item.me) return `<div class="msg me"><small>You</small>${esc(item.text)}</div>`;
     const sources = (item.sources || []).map(source =>
@@ -593,7 +635,7 @@
         ${controls}
       </div>`;
     }
-    return `<div class="msg ai"><small>Classroom assistant</small><div>${esc(item.text)}</div>
+    return `<div class="msg ai"><small>Classroom assistant</small><div class="answer-text">${formatAssistantAnswer(item.text)}</div>
       ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
   }
 
@@ -625,7 +667,7 @@
         <h2>Classroom notifications</h2>
         <button class="btn sm ghost" type="button" id="refreshRoomNotifications">Refresh</button>
       </div>
-      ${notifications.length
+      <div id="roomNotificationList">${notifications.length
         ? notifications.map(n => `<article style="padding:8px 0;border-bottom:1px solid var(--line)">
             <div class="row-wrap" style="justify-content:space-between">
               <b>${esc(n.title)}</b>
@@ -633,7 +675,7 @@
             </div>
             <p style="margin:4px 0">${esc(n.message)}</p>
           </article>`).join('')
-        : '<p class="sub">No classroom notifications yet.</p>'}
+        : '<p class="sub">No classroom notifications yet.</p>'}</div>
     </section>`;
   }
 
@@ -642,7 +684,6 @@
     const isCr = room.role === 'CR';
     const drive = workspace.driveStatus || { status: 'DISCONNECTED', oauthConfigured: false, grantedScope: 'https://www.googleapis.com/auth/drive.file', sharingBoundaryNotice: '' };
     const files = workspace.files || [];
-    const authFlow = workspace.driveAuthFlow;
     const folders = workspace.driveFolders || [];
 
     const folderSelector = isCr && drive.status === 'CONNECTED'
@@ -662,7 +703,8 @@
 
     const crControls = isCr
       ? `<div class="row-wrap" style="margin-top:8px">
-          ${drive.status === 'DISCONNECTED'
+          ${!drive.oauthConfigured ? '<p class="sub">Google Drive needs OAuth configuration on the backend before it can connect.</p>' : ''}
+          ${drive.oauthConfigured && drive.status === 'DISCONNECTED'
             ? '<button class="btn sm" type="button" data-drive-auth="CONNECT">Connect Google Drive</button>'
             : ''}
           ${drive.status === 'EXPIRED' || drive.status === 'CONNECTED'
@@ -675,14 +717,6 @@
             ? '<button class="btn sm danger" type="button" id="driveDisconnectBtn">Disconnect</button>'
             : ''}
         </div>
-        ${authFlow ? `<div class="card" style="margin-top:8px;padding:10px">
-          <p><b>OAuth (${esc(authFlow.mode)}):</b> <a href="${esc(safeUrl(authFlow.authorizationUrl) || '#')}" target="_blank" rel="noopener noreferrer">Open Google consent</a> (scope: <code>${esc(authFlow.scope)}</code>)</p>
-          <form id="driveCallbackForm" class="row-wrap" style="margin-top:6px">
-            <input name="code" placeholder="Paste authorization code" required>
-            <input name="state" value="${esc(authFlow.state)}" readonly style="max-width:220px">
-            <button class="btn sm" type="submit">Complete Drive connection</button>
-          </form>
-        </div>` : ''}
         ${folderSelector}`
       : '';
 
@@ -732,7 +766,7 @@
     return `<section class="card" style="margin-top:16px">
       <div class="row-wrap" style="justify-content:space-between;align-items:center">
         <h2>Classroom group chat</h2>
-        <span class="sub">Online (${online.length}): ${onlineText}</span>
+        <span class="sub" id="roomOnline">Online (${online.length}): ${onlineText}</span>
       </div>
       <div class="card chat" id="roomChatMsgs" aria-live="polite" style="margin-top:8px">${rows}</div>
       <form class="row" id="roomChatForm" style="margin-top:8px">
@@ -1879,8 +1913,8 @@
     if (v === 'classrooms') {
       const roomAction = async action => {
         const account = Api.user()?.id;
-        try { await action(); }
-        catch (ex) { state.error = fmtErr(ex); }
+        try { state.error = ''; await action(); }
+        catch (ex) { state.error = fmtErr(ex); showToast('Classroom update failed', state.error); return; }
         if (Api.isLoggedIn() && Api.user()?.id === account && currentPage() === v) draw(v);
         else { state.workspace = null; state.invitation = null; }
       };
@@ -1888,6 +1922,24 @@
       if (state.workspace) {
         const path = '/classrooms/' + state.workspace.room.id;
         const workspace = state.workspace;
+        document.querySelectorAll('.tag-picker').forEach(picker => {
+          const choices = [...picker.querySelectorAll('input[type=checkbox]')];
+          picker.querySelector('input[type=search]').oninput = event => {
+            const query = event.target.value.toLowerCase().trim();
+            choices.forEach(input => input.parentElement.hidden = !input.parentElement.textContent.toLowerCase().includes(query));
+          };
+          picker.onchange = () => {
+            const chips = picker.querySelector('.selected-tags');
+            chips.replaceChildren();
+            choices.filter(input => input.checked).forEach(input => {
+              const chip = document.createElement('button');
+              chip.type = 'button';
+              chip.textContent = input.parentElement.textContent.trim() + ' \u00d7';
+              chip.onclick = () => input.click();
+              chips.append(chip);
+            });
+          };
+        });
         const refreshNotices = async query => {
           const result = await Api.get(path + '/notices?q=' + encodeURIComponent(query));
           workspace.notices = result.content;
@@ -1917,10 +1969,13 @@
           if (workspace.routineSectionId) qp.set('sectionId', String(workspace.routineSectionId));
           if (workspace.routineWeekOf) qp.set('weekOf', workspace.routineWeekOf);
           const qs = qp.toString();
+          const requestedSection = workspace.routineSectionId;
+          const week = workspace.routineWeekOf;
           const [rRes, mRes] = await Promise.all([
             Api.get(path + '/routine' + (qs ? '?' + qs : '')),
             Api.get(path + '/routine/meta')
           ]);
+          if (workspace.routineSectionId !== requestedSection || workspace.routineWeekOf !== week) return;
           workspace.routine = rRes;
           workspace.routineMeta = mRes;
           if (!workspace.routineSectionId && rRes) workspace.routineSectionId = rRes.sectionId;
@@ -2011,6 +2066,7 @@
             await post(path + '/assignments', body);
             workspace.pendingUploadKey = null;
             workspace.files = await Api.get(path + '/files');
+            showToast('Assignment saved', '');
             await refreshE12();
           });
         };
@@ -2026,6 +2082,7 @@
               sectionIds: fd.getAll('sectionIds').map(Number),
               subjectIds: fd.getAll('subjectIds').map(Number)
             });
+            showToast('Form published', '');
             await refreshE12();
           });
         };
@@ -2042,6 +2099,7 @@
               sectionIds: fd.getAll('sectionIds').map(Number),
               subjectIds: []
             });
+            showToast('Poll published', '');
             await refreshE12();
           });
         };
@@ -2234,13 +2292,13 @@
             });
           };
         });
-        if ($('#roomRoutineSection')) $('#roomRoutineSection').onchange = e => {
-          workspace.routineSectionId = Number(e.target.value) || null;
+        document.querySelectorAll('[data-routine-section]').forEach(btn => btn.onclick = () => {
+          workspace.routineSectionId = Number(btn.dataset.routineSection);
           workspace.editSlotId = null;
           workspace.exceptionSlotId = null;
           workspace.copyPreview = null;
           roomAction(refreshSectionRoutine);
-        };
+        });
         if ($('#roomRoutineWeek')) $('#roomRoutineWeek').onchange = e => {
           workspace.routineWeekOf = e.target.value || null;
           roomAction(refreshSectionRoutine);
@@ -2416,12 +2474,13 @@
             });
           }
         };
-        document.querySelectorAll('[data-room-chat-del]').forEach(btn => {
-          btn.onclick = () => roomAction(async () => {
+        if ($('#roomChatMsgs')) $('#roomChatMsgs').onclick = event => {
+          const btn = event.target.closest('[data-room-chat-del]');
+          if (btn) roomAction(async () => {
             await Api.del(`${path}/chat/messages/${btn.dataset.roomChatDel}`, { queueable: false });
-            workspace.chatMessages = (workspace.chatMessages || []).filter(m => String(m.id) !== String(btn.dataset.roomChatDel));
+            workspace.chatMessages = workspace.chatMessages.filter(m => String(m.id) !== btn.dataset.roomChatDel);
           });
-        });
+        };
         const refreshDrive = async () => {
           const [dRes, fRes] = await Promise.all([
             Api.get(path + '/storage/google-drive'),
@@ -2432,18 +2491,11 @@
         };
         document.querySelectorAll('[data-drive-auth]').forEach(btn => {
           btn.onclick = () => roomAction(async () => {
-            workspace.driveAuthFlow = await post(path + '/storage/google-drive/authorize', { mode: btn.dataset.driveAuth });
+            const flow = await post(path + '/storage/google-drive/authorize', { mode: btn.dataset.driveAuth });
+            sessionStorage.setItem('classsync.drive.pending', JSON.stringify({ roomId: workspace.room.id, state: flow.state }));
+            location.assign(flow.authorizationUrl);
           });
         });
-        if ($('#driveCallbackForm')) $('#driveCallbackForm').onsubmit = e => {
-          e.preventDefault();
-          const fd = Object.fromEntries(new FormData(e.target));
-          roomAction(async () => {
-            workspace.driveStatus = await post(path + '/storage/google-drive/callback', { code: fd.code, state: fd.state });
-            workspace.driveAuthFlow = null;
-            workspace.driveFolders = await Api.get(path + '/storage/google-drive/folders');
-          });
-        };
         if ($('#driveLoadFolders')) $('#driveLoadFolders').onclick = () => roomAction(async () => {
           workspace.driveFolders = await Api.get(path + '/storage/google-drive/folders');
         });
@@ -2465,7 +2517,6 @@
         if ($('#driveDisconnectBtn')) $('#driveDisconnectBtn').onclick = () => roomAction(async () => {
           workspace.driveStatus = await post(path + '/storage/google-drive/disconnect', {});
           workspace.driveFolders = [];
-          workspace.driveAuthFlow = null;
           await refreshDrive();
         });
         if ($('#roomAssistantForm')) $('#roomAssistantForm').onsubmit = async e => {
@@ -2569,7 +2620,6 @@
           workspace.files = filesRes || [];
           workspace.chatMessages = (chatRes || []).slice().reverse();
           workspace.chatOnline = (onlineRes && onlineRes.online) || [];
-          workspace.driveAuthFlow = null;
           workspace.driveFolders = [];
           workspace.detachNotice = null;
           workspace.pendingUploadKey = null;
@@ -2773,6 +2823,16 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 4500);
   }
 
+  function refreshLivePanels(ws) {
+    if (state.workspace !== ws || currentPage() !== 'classrooms') return;
+    const content = document.createElement('template');
+    content.innerHTML = renderWorkspaceChat(ws) + renderWorkspaceAssistantAndNotifications(ws);
+    for (const id of ['#roomChatMsgs', '#roomOnline', '#roomNotificationList']) {
+      const panel = $(id);
+      if (panel) panel.replaceChildren(...content.content.querySelector(id).childNodes);
+    }
+  }
+
   addEventListener('chat:message', e => {
     const msg = e.detail;
     const ws = state.workspace;
@@ -2783,7 +2843,7 @@
     } else if (!ws.chatMessages.some(m => String(m.id) === String(msg.id))) {
       ws.chatMessages.push(msg);
     }
-    if (currentPage() === 'classrooms') draw('classrooms');
+    refreshLivePanels(ws);
   });
 
   addEventListener('chat:presence', e => {
@@ -2791,7 +2851,7 @@
     const ws = state.workspace;
     if (!ws || !detail || String(detail.roomId) !== String(ws.room.id)) return;
     ws.chatOnline = detail.online || [];
-    if (currentPage() === 'classrooms') draw('classrooms');
+    refreshLivePanels(ws);
   });
 
   addEventListener('chat:notification', e => {
@@ -2804,7 +2864,7 @@
       if (!ws.notifications.some(n => String(n.id) === String(note.id))) {
         ws.notifications.unshift(note);
       }
-      if (currentPage() === 'classrooms') draw('classrooms');
+      refreshLivePanels(ws);
     }
   });
 
@@ -2829,7 +2889,7 @@
         if (!ws.notifications.some(existing => String(existing.id) === String(n.id))) ws.notifications.unshift(n);
       });
       ws.chatOnline = (onlineRes && onlineRes.online) || ws.chatOnline || [];
-      if (currentPage() === 'classrooms') draw('classrooms');
+      refreshLivePanels(ws);
     } catch { /* ignore transient catch-up failure */ }
   });
 

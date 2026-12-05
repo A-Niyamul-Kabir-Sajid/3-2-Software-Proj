@@ -52,7 +52,7 @@ public class ClassroomDriveService {
             TokenEncryptor encryptor,
             ClassroomDriveStateWriter stateWriter,
             @Value("${app.google-drive.client-id:}") String clientId,
-            @Value("${app.google-drive.redirect-uri:http://localhost:8080/api/v1/classrooms/storage/google-drive/callback}") String redirectUri,
+            @Value("${app.google-drive.redirect-uri:http://localhost:3000/drive-callback.html}") String redirectUri,
             @Value("${app.google-drive.auth-url:https://accounts.google.com/o/oauth2/v2/auth}") String authUrl,
             @Value("${app.google-drive.scope:https://www.googleapis.com/auth/drive.file}") String scope) {
         this.classrooms = classrooms;

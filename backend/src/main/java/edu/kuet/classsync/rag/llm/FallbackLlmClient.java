@@ -17,6 +17,6 @@ public class FallbackLlmClient implements LlmClient {
         if (documents.isEmpty()) {
             return NO_RESULTS;
         }
-        return "Here is what I found: " + String.join(" ", documents);
+        return "Here is what I found: " + String.join("\n\n", documents);
     }
 }
