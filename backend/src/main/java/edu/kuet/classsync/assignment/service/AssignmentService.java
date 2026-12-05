@@ -220,6 +220,7 @@ public class AssignmentService {
     private Specification<Assignment> buildSpec(Long subjectId, String statusFilter, User actor) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.isNull(root.get("classroom")));
             if (subjectId != null) {
                 predicates.add(cb.equal(root.get("subject").get("id"), subjectId));
             }
@@ -241,6 +242,7 @@ public class AssignmentService {
 
     private Assignment findAssignment(Long id) {
         return assignmentRepository.findById(id)
+                .filter(a -> a.getClassroom() == null)
                 .orElseThrow(() -> new ResourceNotFoundException("Assignment", id));
     }
 

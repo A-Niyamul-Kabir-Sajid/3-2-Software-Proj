@@ -28,4 +28,10 @@ public interface AssignmentRepository extends JpaRepository<Assignment, Long>, J
 
     @EntityGraph(attributePaths = {"subject", "author", "attachment"})
     Optional<Assignment> findDetailedById(Long id);
+
+    @EntityGraph(attributePaths = {"subject", "subjects", "sections", "author", "attachment"})
+    List<Assignment> findByClassroomIdOrderByIdDesc(Long classroomId);
+
+    @EntityGraph(attributePaths = {"subject", "subjects", "sections", "author", "attachment"})
+    Optional<Assignment> findByIdAndClassroomId(Long id, Long classroomId);
 }

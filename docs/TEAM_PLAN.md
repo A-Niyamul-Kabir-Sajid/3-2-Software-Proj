@@ -208,12 +208,20 @@ Record implementation differences and acceptance evidence in the [multi-classroo
 - CRs preview and reverse their own routine changes. Existing assistant routine commands participate when applied and recheck the slot before modifying it.
 - Production rollout and the E11 multi-section copy workflow remain separate. See [E10 acceptance criteria](epics/MULTI_CLASSROOM_PLAN.md).
 
-### E11 — Section routines and selective copy · **Dev2** · `feature/E11-section-routines` · Status: **In review**
+### E11 — Section routines and selective copy · **Dev2** · `feature/E11-section-routines` · Status: **Done**
 
 - [x] Per-section `routine_slots` (`classroom_id`, `section_id`) and single-date `routine_exceptions` (`CANCELLED` / `RESCHEDULED` without mutating next week's recurring timetable).
 - [x] Section selector, week selector, CR editing, same-section overlap check, cross-section teacher conflict flags, and section+week cache in `CachingRoutineServiceProxy`.
 - [x] `Copy routine` (`WEEK` / `DAY` / `SLOTS`) with clash preview, explicit replacement confirmation, independent copied records, and atomic E10 undo/redo (`operationId`).
 - [x] Tests: 6 unit (`SectionRoutineServiceTest`) + 6 integration (`ClassroomRoutineControllerIT`).
+
+### E12 — Shared classroom feed, teacher workspace, tags, references & polls · **Dev2** · `feature/E12-classroom-feed` · Status: **In review**
+
+- [x] Unified deduplicated classroom feed (`/feed`), personal `My teaching` workspace (`/teaching`), `ARCHIVED` assignment/form/notice/poll lifecycle, and classroom-scoped file upload/download/delete.
+- [x] Multi-section (`All sections` or named subset) and `0..N` subject (`No subject` / `Subject 3200`) tags (`TagFormatter`) + typed cross-post references (`PostReferenceService`) hiding archived/inaccessible titles.
+- [x] Strict teacher authorship lock (`ClassroomAuthorshipGuard`) preventing CR edits or other teachers inspecting submissions.
+- [x] Classroom Polls (`/polls`) covering all 4 `ANONYMOUS`/`NAMED` × `AFTER_VOTE`/`AFTER_CLOSE` combinations (`PollVoterRecord` physically separate from nullable-voter `PollBallot`).
+- [x] Tests: 7 unit (`TagFormatterTest` + `ClassroomPollServiceTest`) + 7 integration (`ClassroomFeedAndTeachingIT` + `ClassroomPollControllerIT`).
 1. **E0** (blocks everything) →
 2. **E1** (security and core, which blocks every API epic) →
 3. **E2, E3, E4** in parallel (E6-S1/S2 Docker can start in parallel) →

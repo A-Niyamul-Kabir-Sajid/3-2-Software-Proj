@@ -2,6 +2,7 @@ package edu.kuet.classsync.upload.service;
 
 import edu.kuet.classsync.assignment.repository.AssignmentRepository;
 import edu.kuet.classsync.auth.CurrentUserProvider;
+import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.common.entity.BaseEntity;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
@@ -78,9 +79,45 @@ public class UploadFacade {
         return postFactory.create(type, enriched, actor);
     }
 
+    @Transactional
+    public FileUploadResponse uploadForClassroom(MultipartFile file, Classroom classroom, User uploader) {
+        Attachment saved = uploadHandler.handleForClassroom(file, classroom, uploader);
+        return new FileUploadResponse(
+                saved.getId(),
+                saved.getOriginalName(),
+                "/api/v1/classrooms/" + classroom.getId() + "/files/" + saved.getId(),
+                saved.getSizeBytes());
+    }
+
+    @Transactional(readOnly = true)
+    public FileDownload loadForClassroom(Long roomId, Long fileId) {
+        Attachment attachment = attachmentRepository.findByIdAndClassroomId(fileId, roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Attachment", fileId));
+        Resource resource = fileStorage.loadAsResource(attachment.getStoredName());
+        return new FileDownload(attachment, resource);
+    }
+
+    @Transactional
+    public void deleteForClassroom(Long roomId, Long fileId, User actor) {
+        Attachment attachment = attachmentRepository.findByIdAndClassroomId(fileId, roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Attachment", fileId));
+        if (!Objects.equals(attachment.getUploadedBy().getId(), actor.getId())) {
+            throw new ForbiddenOperationException("Only the uploader can delete this classroom file");
+        }
+        if (assignmentRepository.existsByAttachmentId(fileId)) {
+            throw new ConflictException("File " + fileId + " is attached to an assignment");
+        }
+        String storedName = attachment.getStoredName();
+        attachmentRepository.delete(attachment);
+        fileStorage.delete(storedName);
+    }
+
     @Transactional(readOnly = true)
     public FileDownload load(Long id) {
         Attachment attachment = findAttachment(id);
+        if (attachment.getClassroom() != null) {
+            throw new ResourceNotFoundException("Attachment", id);
+        }
         Resource resource = fileStorage.loadAsResource(attachment.getStoredName());
         return new FileDownload(attachment, resource);
     }

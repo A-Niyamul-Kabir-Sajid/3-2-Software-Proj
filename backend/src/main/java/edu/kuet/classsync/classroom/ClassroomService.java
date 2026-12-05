@@ -115,6 +115,10 @@ public class ClassroomService {
         return manager(roomId);
     }
 
+    public java.util.Optional<ClassroomMember> findApprovedMember(Long roomId, Long userId) {
+        return members.findByRoomIdAndUserId(roomId, userId).filter(m -> m.approved);
+    }
+
     public ClassroomMember requireCrMember(Long roomId) {
         ClassroomMember actor = manager(roomId);
         if (actor.role != RoleName.CR) throw new ForbiddenOperationException("Classroom CR required");

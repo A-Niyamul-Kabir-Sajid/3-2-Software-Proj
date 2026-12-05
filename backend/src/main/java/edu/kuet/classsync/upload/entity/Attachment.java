@@ -1,5 +1,6 @@
 package edu.kuet.classsync.upload.entity;
 
+import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.common.entity.BaseEntity;
 import edu.kuet.classsync.user.entity.User;
 import jakarta.persistence.Column;
@@ -15,6 +16,10 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "attachments")
 public class Attachment extends BaseEntity {
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "classroom_id")
+    private Classroom classroom;
 
     @Column(name = "original_name", nullable = false, length = 255)
     private String originalName;
@@ -40,6 +45,12 @@ public class Attachment extends BaseEntity {
 
     public Attachment(String originalName, String storedName, String contentType,
                       long sizeBytes, StorageType storageType, User uploadedBy) {
+        this(null, originalName, storedName, contentType, sizeBytes, storageType, uploadedBy);
+    }
+
+    public Attachment(Classroom classroom, String originalName, String storedName, String contentType,
+                      long sizeBytes, StorageType storageType, User uploadedBy) {
+        this.classroom = classroom;
         this.originalName = originalName;
         this.storedName = storedName;
         this.contentType = contentType;
@@ -47,6 +58,10 @@ public class Attachment extends BaseEntity {
         this.storageType = storageType;
         this.uploadedBy = uploadedBy;
     }
+
+    public Classroom getClassroom() { return classroom; }
+
+    public void setClassroom(Classroom classroom) { this.classroom = classroom; }
 
     public String getOriginalName() { return originalName; }
 
