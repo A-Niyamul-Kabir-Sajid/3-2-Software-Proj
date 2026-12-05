@@ -219,3 +219,15 @@ curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
 | DELETE | /api/v1/classrooms/{roomId}/comments/{commentId} | comment author only | none | 204 (cascades nested replies) | 401, 403, 404 |
 
 Notes: `PRIVATE` threads and migrated `TEACHER_ONLY` threads are visible only to approved classroom members in `{author} ∪ recipients`; assignment teacher ownership does not implicitly grant access to a private thread addressed to others. Assignment previews (`visibleCommentCount`), reply counts (`visibleReplyCount`), and search results are filtered per caller.
+
+## Classroom AI Assistant & Notifications (E14)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/classrooms/{roomId}/assistant/ask | approved classroom member (staff for mutations) | `{prompt, timeZone?}` | 200 `ClassroomAssistantReply` (`ANSWER`, `CLARIFY`, or `CONFIRM` with `previewHash`, `before`, `after`, `warnings`, `audienceSummary`) | 400, 401, 403, 404 |
+| POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/confirm | creator + live classroom CR/TEACHER | optional `{previewHash?}` | 200 `ClassroomActionTransitionResponse` (`APPLIED`, `idempotent`, `notification`) | 401, 403, 404, 409 (hash/version conflict) |
+| POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/repreview | creator + live classroom CR/TEACHER | none | 200 refreshed `ClassroomActionPreview` | 401, 403, 404, 409 |
+| POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/cancel | creator (approved member) | none | 200 `ClassroomActionTransitionResponse` (`CANCELLED`) | 401, 403, 404, 409 |
+| POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/undo | creator + live classroom CR/TEACHER | none | 200 `ClassroomActionTransitionResponse` (`UNDONE`, correction notification) | 401, 403, 404, 409 |
+| POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/redo | creator + live classroom CR/TEACHER | none | 200 `ClassroomActionTransitionResponse` (`APPLIED`, notification) | 401, 403, 404, 409 |
+| GET | /api/v1/classrooms/{roomId}/assistant/actions?status=PENDING | approved classroom member | optional `status` | 200 `List<ClassroomActionSummary>` | 400, 401, 403 |
+| GET | /api/v1/classrooms/{roomId}/notifications | approved classroom member | none | 200 `List<ClassroomNotificationResponse>` (staff see all; students see room-wide + their section) | 401, 403 |

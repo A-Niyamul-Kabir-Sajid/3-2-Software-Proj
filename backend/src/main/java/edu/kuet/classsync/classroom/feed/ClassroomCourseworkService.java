@@ -409,6 +409,30 @@ public class ClassroomCourseworkService {
     }
 
     @Transactional
+    public ClassroomAssignmentResponse patchAssignmentLinkAndDueAt(
+            Long roomId, Long id, String newLink, boolean updateLink, Instant newDueAt, boolean updateDueAt) {
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        Assignment a = findRoomAssignment(roomId, id);
+        ownership.requireCanModify(roomId, a.getAuthor(), actor, "assignment");
+        AssignmentStateFactory.of(a.getStatus()).edit(a);
+
+        if (updateLink) {
+            a.setLink(normalizeOptional(newLink));
+        }
+        if (updateDueAt) {
+            a.setDueAt(newDueAt);
+        }
+        Assignment saved = assignmentRepository.saveAndFlush(a);
+        boolean completedByMe = submissionRepository.existsByAssignmentIdAndStudentId(id, actor.getUser().getId());
+        long completedCount = submissionRepository.countByAssignmentId(id);
+        long visibleCommentCount = discussionService
+                .countVisibleCommentsByAssignment(roomId, List.of(id), actor.getUser().getId())
+                .getOrDefault(id, 0L);
+        return toAssignmentResponse(roomId, saved, completedByMe, completedCount, visibleCommentCount,
+                referenceService.resolveForSource(roomId, FeedItemType.ASSIGNMENT, id, actor.getUser()));
+    }
+
+    @Transactional
     public ClassroomAssignmentResponse publishAssignment(Long roomId, Long id) {
         return transitionAssignmentState(roomId, id, AssignmentStatus.PUBLISHED);
     }
@@ -577,6 +601,32 @@ public class ClassroomCourseworkService {
         boolean submittedByMe = formResponseRepository.existsByFormIdAndStudentId(id, actor.getUser().getId());
         long submittedCount = formResponseRepository.countByFormId(id);
         return toFormResponse(form, submittedByMe, submittedCount,
+                referenceService.resolveForSource(roomId, FeedItemType.FORM, id, actor.getUser()));
+    }
+
+    @Transactional
+    public ClassroomFormResponse patchFormUrlAndDeadline(
+            Long roomId, Long id, String newUrl, boolean updateUrl, Instant newDeadline, boolean updateDeadline) {
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        ClassForm form = findRoomForm(roomId, id);
+        ownership.requireCanModify(roomId, form.getAuthor(), actor, "form");
+        if (form.isArchived()) {
+            throw new ConflictException("Archived form cannot be edited");
+        }
+        if (updateUrl) {
+            String normalized = normalizeOptional(newUrl);
+            if (normalized == null) {
+                throw new BadRequestException("Form URL cannot be blank");
+            }
+            form.setUrl(normalized);
+        }
+        if (updateDeadline) {
+            form.setDeadline(newDeadline);
+        }
+        ClassForm saved = formRepository.saveAndFlush(form);
+        boolean submittedByMe = formResponseRepository.existsByFormIdAndStudentId(id, actor.getUser().getId());
+        long submittedCount = formResponseRepository.countByFormId(id);
+        return toFormResponse(saved, submittedByMe, submittedCount,
                 referenceService.resolveForSource(roomId, FeedItemType.FORM, id, actor.getUser()));
     }
 

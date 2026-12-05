@@ -87,6 +87,9 @@
   const msg = m => `<div class="msg ${m.me ? 'me' : ''} ${m.ai ? 'ai' : ''}"><small>${esc(m.u)}</small>${esc(m.t)}</div>`;
   const assistantPreview = value => {
     if (!value) return '<span class="sub">No previous value</span>';
+    if (Array.isArray(value)) {
+      return value.map(item => assistantPreview(item)).join('<hr style="border:none;border-top:1px dashed var(--line);margin:6px 0">');
+    }
     return `<dl class="assistant-diff">${Object.entries(value)
       .filter(([, item]) => item !== null && item !== undefined)
       .map(([key, item]) => `<div><dt>${esc(key.replace(/([A-Z])/g, ' $1'))}</dt><dd>${esc(item)}</dd></div>`)
@@ -115,7 +118,7 @@
       ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
   };
   const clarifiedPrompt = (context, answer) => {
-    if (/^\s*(move|shift|change|post\s+(?:a\s+)?notice|what|when|where|why|how|who|can|is|do|does)\b/i.test(answer)) {
+    if (/^\s*(set|update|cancel|reschedule|move|shift|change|post\s+(?:a\s+)?notice|what|when|where|why|how|who|can|is|do|does)\b/i.test(answer)) {
       return answer;
     }
     if (/^\s*\d{1,2}:\d{2}\s*$/.test(answer)) {
@@ -544,6 +547,91 @@
     </section>`;
   }
 
+  function renderRoomAssistantMessage(item) {
+    if (item.me) return `<div class="msg me"><small>You</small>${esc(item.text)}</div>`;
+    const sources = (item.sources || []).map(source =>
+      `<span class="assistant-source">${esc(source.type)} · ${esc(source.title)}</span>`
+    ).join('');
+    const action = item.action;
+    let actionCard = '';
+    if (action) {
+      const id = action.actionId;
+      let controls = '';
+      if (action.status === 'PENDING') {
+        controls = `<div class="row-wrap" style="margin-top:8px">
+          <button class="btn sm" type="button" data-room-ast-confirm="${id}">Confirm</button>
+          <button class="btn sm ghost" type="button" data-room-ast-cancel="${id}">Cancel</button>
+          <button class="btn sm ${action.needsRepreview ? '' : 'ghost'}" type="button" data-room-ast-repreview="${id}">Re-preview</button>
+        </div>`;
+      } else if (action.status === 'APPLIED') {
+        controls = `<div class="row-wrap" style="margin-top:8px">
+          <button class="btn sm ghost" type="button" data-room-ast-undo="${id}">Undo</button>
+        </div>`;
+      } else if (action.status === 'UNDONE') {
+        controls = `<div class="row-wrap" style="margin-top:8px">
+          <button class="btn sm ghost" type="button" data-room-ast-redo="${id}">Redo</button>
+        </div>`;
+      }
+      const warningsHtml = (action.warnings || []).length
+        ? `<p class="err" style="margin-top:6px">${action.warnings.map(w => esc(w)).join('<br>')}</p>` : '';
+      actionCard = `<div class="assistant-preview">
+        <div class="row-wrap" style="justify-content:space-between;align-items:center">
+          <strong>${esc(action.summary)}</strong>
+          <span class="tag">${esc(action.scope)} · ${esc(action.timeZone || 'Asia/Dhaka')}</span>
+        </div>
+        ${action.audienceSummary ? `<p class="sub" style="margin:4px 0">Audience: ${esc(action.audienceSummary)}</p>` : ''}
+        ${warningsHtml}
+        <div class="assistant-diff-grid">
+          <section><small>Before</small>${assistantPreview(action.before)}</section>
+          <section><small>After</small>${assistantPreview(action.after)}</section>
+        </div>
+        ${controls}
+      </div>`;
+    }
+    return `<div class="msg ai"><small>Classroom assistant</small><div>${esc(item.text)}</div>
+      ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
+  }
+
+  function renderWorkspaceAssistantAndNotifications(workspace) {
+    const { room } = workspace;
+    const msgs = workspace.assistantMessages || [];
+    const hint = room.role === 'CR'
+      ? 'Ask about this classroom, or say e.g. "Cancel Sadia ma\'am\'s Thursday class" or "Reschedule Sadia ma\'am\'s Thursday class to 14:00".'
+      : room.role === 'TEACHER'
+        ? 'Ask about this classroom, or say e.g. "Set the form URL to https://..., assignment URL to https://... and deadline to Friday at 5".'
+        : 'Ask a question about this classroom\'s notices, assignments, forms, or routine.';
+    const messagesHtml = msgs.length
+      ? msgs.map(renderRoomAssistantMessage).join('')
+      : `<div class="msg ai"><small>Classroom assistant</small>${esc(hint)}</div>`;
+    const notifications = workspace.notifications || [];
+
+    return `<section class="card" style="margin-top:16px">
+      <h2>Classroom AI assistant</h2>
+      <p class="sub">Classroom-scoped Q&A and confirmed changes. Nothing mutates or notifies until you confirm.</p>
+      <div class="card chat" id="roomAssistantMsgs" aria-live="polite" style="margin-top:8px">${messagesHtml}</div>
+      ${workspace.assistantError ? `<p class="err" role="alert" style="margin-top:8px">${esc(workspace.assistantError)}</p>` : ''}
+      <form class="row" id="roomAssistantForm" style="margin-top:8px">
+        <input id="roomAssistantInput" placeholder="Ask or instruct in ${esc(room.name)}…" autocomplete="off" ${workspace.assistantLoading ? 'disabled' : ''}>
+        <button class="btn" type="submit" ${workspace.assistantLoading ? 'disabled' : ''}>${workspace.assistantLoading ? 'Working…' : 'Send'}</button>
+      </form>
+    </section>
+    <section class="card" style="margin-top:16px">
+      <div class="row-wrap" style="justify-content:space-between;align-items:center">
+        <h2>Classroom notifications</h2>
+        <button class="btn sm ghost" type="button" id="refreshRoomNotifications">Refresh</button>
+      </div>
+      ${notifications.length
+        ? notifications.map(n => `<article style="padding:8px 0;border-bottom:1px solid var(--line)">
+            <div class="row-wrap" style="justify-content:space-between">
+              <b>${esc(n.title)}</b>
+              <span class="sub">${esc(n.eventType)}${n.sectionName ? ' · ' + esc(n.sectionName) : ''} · ${esc(fmtDateTime(n.createdAt))}</span>
+            </div>
+            <p style="margin:4px 0">${esc(n.message)}</p>
+          </article>`).join('')
+        : '<p class="sub">No classroom notifications yet.</p>'}
+    </section>`;
+  }
+
   function renderRoutineEditor() {
     const editing = state.editSlotId ? findSlotById(state.editSlotId) : null;
     const subjects = state.subjects || [];
@@ -708,7 +796,8 @@
             <button id="issueInvite">Create teacher link (24 hours)</button><button id="revokeInvite">Revoke teacher link</button>
             ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}
           ${renderWorkspaceE12(workspace)}
-          ${renderWorkspaceRoutine(workspace)}`;
+          ${renderWorkspaceRoutine(workspace)}
+          ${renderWorkspaceAssistantAndNotifications(workspace)}`;
       }
       const rooms = (state.classrooms || []).map(room => {
         const requests = (room.requests || []).map(u => `<p>${esc(u.name)} (${esc(u.email)})
@@ -1655,6 +1744,9 @@
           workspace.routineMeta = mRes;
           if (!workspace.routineSectionId && rRes) workspace.routineSectionId = rRes.sectionId;
         };
+        const refreshNotifications = async () => {
+          workspace.notifications = await Api.get(path + '/notifications');
+        };
         $('#searchRoomNotices').onsubmit = e => {
           e.preventDefault(); roomAction(() => refreshNotices(new FormData(e.target).get('q')));
         };
@@ -2090,6 +2182,78 @@
             draw(v);
           }
         };
+        if ($('#refreshRoomNotifications')) $('#refreshRoomNotifications').onclick = () => roomAction(refreshNotifications);
+        if ($('#roomAssistantForm')) $('#roomAssistantForm').onsubmit = async e => {
+          e.preventDefault();
+          const input = $('#roomAssistantInput');
+          const answer = (input?.value || '').trim();
+          if (!answer || workspace.assistantLoading) return;
+          const prompt = workspace.assistantClarification
+            ? clarifiedPrompt(workspace.assistantClarification, answer)
+            : answer;
+          workspace.assistantMessages = workspace.assistantMessages || [];
+          workspace.assistantMessages.push({ me: true, text: answer });
+          workspace.assistantLoading = true;
+          workspace.assistantError = '';
+          draw(v);
+          try {
+            const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Dhaka';
+            const reply = await post(path + '/assistant/ask', { prompt, timeZone });
+            workspace.assistantMessages.push({
+              me: false,
+              text: reply.message,
+              sources: reply.sources || [],
+              action: reply.action ? { ...reply.action } : null
+            });
+            workspace.assistantClarification = reply.type === 'CLARIFY'
+              ? { prompt, question: reply.message }
+              : null;
+          } catch (ex) {
+            workspace.assistantError = fmtErr(ex);
+          } finally {
+            workspace.assistantLoading = false;
+            draw(v);
+          }
+        };
+        if ($('#roomAssistantMsgs')) $('#roomAssistantMsgs').addEventListener('click', async event => {
+          const btn = event.target.closest('[data-room-ast-confirm], [data-room-ast-cancel], [data-room-ast-repreview], [data-room-ast-undo], [data-room-ast-redo]');
+          if (!btn || workspace.assistantLoading) return;
+          const actionId = btn.dataset.roomAstConfirm || btn.dataset.roomAstCancel || btn.dataset.roomAstRepreview
+            || btn.dataset.roomAstUndo || btn.dataset.roomAstRedo;
+          const msgItem = (workspace.assistantMessages || []).find(m => m.action && String(m.action.actionId) === String(actionId));
+          if (!msgItem) return;
+          workspace.assistantLoading = true;
+          workspace.assistantError = '';
+          draw(v);
+          try {
+            if (btn.dataset.roomAstRepreview) {
+              const refreshed = await post(`${path}/assistant/actions/${actionId}/repreview`, {});
+              msgItem.action = { ...refreshed, needsRepreview: false };
+              msgItem.text = 'Preview refreshed. Review before confirming.';
+            } else {
+              const op = btn.dataset.roomAstConfirm ? 'confirm'
+                : btn.dataset.roomAstCancel ? 'cancel'
+                  : btn.dataset.roomAstUndo ? 'undo' : 'redo';
+              const body = op === 'confirm' ? { previewHash: msgItem.action.previewHash } : undefined;
+              const res = await post(`${path}/assistant/actions/${actionId}/${op}`, body);
+              msgItem.action.status = res.status;
+              msgItem.action.revision = res.revision;
+              msgItem.action.needsRepreview = false;
+              msgItem.text = res.message || msgItem.text;
+              if (op !== 'cancel') {
+                await Promise.all([refreshE12(), refreshSectionRoutine(), refreshNotifications()]);
+              }
+            }
+          } catch (ex) {
+            if (ex && ex.status === 409 && msgItem.action && msgItem.action.status === 'PENDING') {
+              msgItem.action.needsRepreview = true;
+            }
+            workspace.assistantError = fmtErr(ex);
+          } finally {
+            workspace.assistantLoading = false;
+            draw(v);
+          }
+        });
         return;
       }
       document.querySelectorAll('[data-open-room]').forEach(btn => {
@@ -2102,15 +2266,21 @@
             Api.get(path + '/routine' + secParam),
             Api.get(path + '/routine/meta'),
             Api.get(path + '/feed'),
-            Api.get(path + '/polls')
+            Api.get(path + '/polls'),
+            Api.get(path + '/notifications')
           ];
           if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
-          const [routineRes, metaRes, feedRes, pollRes, teachRes] = await Promise.all(e12Reqs);
+          const [routineRes, metaRes, feedRes, pollRes, notifRes, teachRes] = await Promise.all(e12Reqs);
           workspace.routine = routineRes;
           workspace.routineMeta = metaRes;
           workspace.feed = feedRes;
           workspace.polls = pollRes;
+          workspace.notifications = notifRes || [];
           workspace.teaching = teachRes || null;
+          workspace.assistantMessages = [];
+          workspace.assistantLoading = false;
+          workspace.assistantError = '';
+          workspace.assistantClarification = null;
           workspace.routineSectionId = workspace.routine?.sectionId || workspace.selectedSection || null;
           state.workspace = workspace;
           state.error = '';

@@ -29,7 +29,11 @@ public class KeywordRetriever implements Retriever {
 
     @Override
     public List<ScoredDocument> top(String query, int k) {
-        if (query == null || query.isBlank() || k <= 0) {
+        return topInDocuments(query, documentCollector.collect(), k);
+    }
+
+    public List<ScoredDocument> topInDocuments(String query, List<Document> documents, int k) {
+        if (query == null || query.isBlank() || k <= 0 || documents == null || documents.isEmpty()) {
             return List.of();
         }
         Set<String> queryTerms = new HashSet<>(tokens(query));
@@ -37,7 +41,6 @@ public class KeywordRetriever implements Retriever {
             return List.of();
         }
 
-        List<Document> documents = documentCollector.collect();
         Map<Document, Map<String, Integer>> frequencies = new HashMap<>();
         Map<String, Integer> documentFrequency = new HashMap<>();
         for (Document document : documents) {

@@ -367,6 +367,40 @@ public class SectionRoutineService {
                 () -> buildSectionRoutine(roomId, section, weekStart));
     }
 
+    public List<TeacherConflict> previewTeacherConflicts(
+            Long roomId, Long excludeSlotId, Long sectionId, DayOfWeek day,
+            LocalTime start, LocalTime end, User teacher) {
+        List<RoutineSlot> roomSlots = slotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(roomId);
+        return findTeacherConflictsForSlot(excludeSlotId, sectionId, day, start, end, teacher, roomSlots);
+    }
+
+    public void checkRecurringOverlap(Long roomId, Long sectionId, DayOfWeek day,
+                                      LocalTime start, LocalTime end, Long excludeSlotId) {
+        validateTimeRange(start, end);
+        checkSectionOverlap(roomId, sectionId, day, start, end, excludeSlotId);
+    }
+
+    public void checkSingleDateOverlap(Long roomId, Long sectionId, LocalDate date,
+                                       LocalTime start, LocalTime end, Long excludeSlotId) {
+        validateTimeRange(start, end);
+        checkDatedSectionOverlap(roomId, sectionId, date, start, end, excludeSlotId);
+    }
+
+    @Transactional(readOnly = true)
+    public RoutineChange latestRecordedChangeForSlot(Long roomId, Long actorId, Long slotId) {
+        slotRepository.flush();
+        return history.listEntities(new RoutineHistory.Context(roomId, actorId)).stream()
+                .filter(entry -> Objects.equals(entry.slotId, slotId))
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("RoutineChange for slot", slotId));
+    }
+
+    @Transactional(readOnly = true)
+    public RoutineChange findChange(Long roomId, Long actorId, Long changeId) {
+        slotRepository.flush();
+        return history.owned(new RoutineHistory.Context(roomId, actorId), changeId);
+    }
+
     private void applyOperation(Long roomId, RoutineChange root, boolean redo) {
         for (RoutineChange member : history.operation(root, redo)) {
             if (!member.actorId.equals(root.actorId) || !member.roomId.equals(root.roomId) || member.state

@@ -1,0 +1,1453 @@
+package edu.kuet.classsync.rag.classroom;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.kuet.classsync.assignment.entity.Assignment;
+import edu.kuet.classsync.assignment.entity.AssignmentStatus;
+import edu.kuet.classsync.assignment.repository.AssignmentRepository;
+import edu.kuet.classsync.auth.CurrentUserProvider;
+import edu.kuet.classsync.classroom.ClassSection;
+import edu.kuet.classsync.classroom.ClassroomMember;
+import edu.kuet.classsync.classroom.ClassroomService;
+import edu.kuet.classsync.classroom.feed.ClassroomAssignmentResponse;
+import edu.kuet.classsync.classroom.feed.ClassroomAuthorshipGuard;
+import edu.kuet.classsync.classroom.feed.ClassroomCourseworkService;
+import edu.kuet.classsync.classroom.feed.ClassroomFormResponse;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationResponse;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationService;
+import edu.kuet.classsync.common.exception.BadRequestException;
+import edu.kuet.classsync.common.exception.ConflictException;
+import edu.kuet.classsync.common.exception.ForbiddenOperationException;
+import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.form.entity.ClassForm;
+import edu.kuet.classsync.form.repository.ClassFormRepository;
+import edu.kuet.classsync.rag.action.ActionStatus;
+import edu.kuet.classsync.rag.action.AssistantAction;
+import edu.kuet.classsync.rag.action.AssistantActionRepository;
+import edu.kuet.classsync.rag.action.state.AssistantActionStateFactory;
+import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomActionPreview;
+import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomActionSummary;
+import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomActionTransitionResponse;
+import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomAskRequest;
+import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomAssistantReply;
+import edu.kuet.classsync.rag.classroom.ClassroomIntentParser.ClassroomIntentType;
+import edu.kuet.classsync.rag.classroom.ClassroomIntentParser.ParsedClassroomIntent;
+import edu.kuet.classsync.rag.dto.AssistantReply;
+import edu.kuet.classsync.rag.dto.AssistantSource;
+import edu.kuet.classsync.rag.llm.LlmClient;
+import edu.kuet.classsync.rag.retrieval.Document;
+import edu.kuet.classsync.rag.retrieval.DocumentCollector;
+import edu.kuet.classsync.rag.retrieval.KeywordRetriever;
+import edu.kuet.classsync.rag.retrieval.ScoredDocument;
+import edu.kuet.classsync.routine.dto.RoutineExceptionRequest;
+import edu.kuet.classsync.routine.dto.RoutineExceptionResponse;
+import edu.kuet.classsync.routine.dto.SectionRoutineSlotRequest;
+import edu.kuet.classsync.routine.dto.TeacherConflict;
+import edu.kuet.classsync.routine.entity.RoutineException;
+import edu.kuet.classsync.routine.entity.RoutineExceptionType;
+import edu.kuet.classsync.routine.entity.RoutineSlot;
+import edu.kuet.classsync.routine.history.RoutineChange;
+import edu.kuet.classsync.routine.repository.RoutineExceptionRepository;
+import edu.kuet.classsync.routine.repository.RoutineSlotRepository;
+import edu.kuet.classsync.routine.service.SectionRoutineService;
+import edu.kuet.classsync.user.entity.RoleName;
+import edu.kuet.classsync.user.entity.User;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Classroom-scoped E14 AI assistant supporting grounded Q&A, teacher batch coursework previews/updates,
+ * CR single-occurrence vs recurring routine cancel/reschedule, version-bound confirmation, idempotent retries,
+ * durable undo/redo, and deduplicated post-commit notifications.
+ */
+@Service
+public class ClassroomAssistantService {
+
+    static final String CMD_COURSEWORK_BATCH = "CLASSROOM_COURSEWORK_BATCH";
+    static final String CMD_ROUTINE_CHANGE = "CLASSROOM_ROUTINE_CHANGE";
+    private static final String DEFAULT_ZONE = "Asia/Dhaka";
+    private static final int SOURCE_LIMIT = 5;
+    private static final DateTimeFormatter PREVIEW_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z");
+    private static final String SYSTEM_PROMPT = """
+            Answer the user's question using only the retrieved ClassSync classroom documents below.
+            If the documents do not contain the answer, say that the information was not found.
+            Retrieved documents:
+            """;
+
+    // ---- Persisted JSON payload / version-snapshot / execution-result shapes ----
+
+    record CourseworkItemSpec(
+            String kind,
+            Long id,
+            String title,
+            String beforeUrl,
+            String afterUrl,
+            boolean updateUrl,
+            Instant beforeDueAt,
+            Instant afterDueAt,
+            boolean updateDueAt,
+            String beforeDueFormatted,
+            String afterDueFormatted) { }
+
+    record CourseworkBatchPayload(String timeZone, List<CourseworkItemSpec> items) { }
+
+    record CourseworkItemVersion(
+            String kind,
+            Long id,
+            Instant updatedAt,
+            String title,
+            String url,
+            Instant dueAt,
+            String statusOrArchived) { }
+
+    record CourseworkVersionSnapshot(List<CourseworkItemVersion> items) { }
+
+    record RoutineChangePayload(
+            String mode,
+            boolean recurring,
+            String actionKind,
+            Long slotId,
+            Long sectionId,
+            String sectionName,
+            String subjectCode,
+            String subjectTitle,
+            Long subjectId,
+            Long teacherId,
+            String teacherName,
+            LocalDate targetDate,
+            DayOfWeek beforeDay,
+            LocalTime beforeStart,
+            LocalTime beforeEnd,
+            String beforeRoom,
+            DayOfWeek afterDay,
+            LocalTime afterStart,
+            LocalTime afterEnd,
+            String afterRoom,
+            String timeZone) { }
+
+    record RoutineSlotVersion(
+            Long slotId,
+            Instant updatedAt,
+            Long sectionId,
+            DayOfWeek day,
+            LocalTime startTime,
+            LocalTime endTime,
+            String room,
+            Long subjectId,
+            Long teacherId) { }
+
+    record RoutineExceptionVersion(
+            boolean existed,
+            Long exceptionId,
+            Instant updatedAt,
+            RoutineExceptionType type,
+            LocalTime overrideStartTime,
+            LocalTime overrideEndTime,
+            String overrideRoom,
+            Long overrideTeacherId,
+            String note) { }
+
+    record RoutineVersionSnapshot(RoutineSlotVersion slot, RoutineExceptionVersion exception) { }
+
+    record StoredExecutionResult(
+            String kind,
+            Long e10ChangeId,
+            Long e10Revision,
+            Long createdExceptionId,
+            String afterVersionSnapshotJson,
+            Object outcome) { }
+
+    private final CurrentUserProvider currentUser;
+    private final ClassroomService classrooms;
+    private final ClassroomAuthorshipGuard authorshipGuard;
+    private final ClassroomCourseworkService courseworkService;
+    private final SectionRoutineService routineService;
+    private final RoutineSlotRepository slotRepository;
+    private final RoutineExceptionRepository exceptionRepository;
+    private final AssignmentRepository assignmentRepository;
+    private final ClassFormRepository formRepository;
+    private final AssistantActionRepository actionRepository;
+    private final ClassroomNotificationService notificationService;
+    private final DocumentCollector documentCollector;
+    private final KeywordRetriever retriever;
+    private final LlmClient llmClient;
+    private final ClassroomIntentParser intentParser;
+    private final ObjectMapper objectMapper;
+    private final Clock clock;
+
+    public ClassroomAssistantService(
+            CurrentUserProvider currentUser,
+            ClassroomService classrooms,
+            ClassroomAuthorshipGuard authorshipGuard,
+            ClassroomCourseworkService courseworkService,
+            SectionRoutineService routineService,
+            RoutineSlotRepository slotRepository,
+            RoutineExceptionRepository exceptionRepository,
+            AssignmentRepository assignmentRepository,
+            ClassFormRepository formRepository,
+            AssistantActionRepository actionRepository,
+            ClassroomNotificationService notificationService,
+            DocumentCollector documentCollector,
+            KeywordRetriever retriever,
+            LlmClient llmClient,
+            ClassroomIntentParser intentParser,
+            ObjectMapper objectMapper,
+            Clock clock) {
+        this.currentUser = currentUser;
+        this.classrooms = classrooms;
+        this.authorshipGuard = authorshipGuard;
+        this.courseworkService = courseworkService;
+        this.routineService = routineService;
+        this.slotRepository = slotRepository;
+        this.exceptionRepository = exceptionRepository;
+        this.assignmentRepository = assignmentRepository;
+        this.formRepository = formRepository;
+        this.actionRepository = actionRepository;
+        this.notificationService = notificationService;
+        this.documentCollector = documentCollector;
+        this.retriever = retriever;
+        this.llmClient = llmClient;
+        this.intentParser = intentParser;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public ClassroomAssistantReply ask(Long roomId, ClassroomAskRequest request) {
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        ZoneId zone = parseTimeZone(request.timeZone());
+        String prompt = request.prompt() == null ? "" : request.prompt().trim();
+        ParsedClassroomIntent intent = intentParser.parse(prompt, clock, zone);
+
+        if (intent.type() == ClassroomIntentType.QUESTION) {
+            return answerQuestion(roomId, actor.getUser(), prompt);
+        }
+        if (intent.type() == ClassroomIntentType.CLARIFY) {
+            return new ClassroomAssistantReply(AssistantReply.Type.CLARIFY, intent.clarification(), List.of(), null);
+        }
+        if (intent.type() == ClassroomIntentType.COURSEWORK_BATCH_UPDATE) {
+            return prepareCourseworkBatch(roomId, actor, prompt, intent, zone);
+        }
+        return prepareRoutineChange(roomId, actor, prompt, intent, zone);
+    }
+
+    @Transactional
+    public ClassroomActionTransitionResponse confirm(Long roomId, Long actionId, String expectedPreviewHash) {
+        User user = currentUser.get();
+        AssistantAction action = ownedAction(roomId, actionId, user);
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        requireActionPrivilege(actor, action.getCommandType());
+
+        if (expectedPreviewHash != null && !expectedPreviewHash.isBlank()
+                && !Objects.equals(expectedPreviewHash.trim(), action.getPreviewHash())) {
+            throw new ConflictException("Preview hash does not match the current proposal; please re-preview.");
+        }
+
+        if (action.getStatus() == ActionStatus.APPLIED) {
+            StoredExecutionResult existing = fromJson(action.getResultJson(), StoredExecutionResult.class);
+            ClassroomNotificationResponse existingNote = notificationService.findByDedupeKey(applyDedupeKey(action));
+            return new ClassroomActionTransitionResponse(
+                    action.getId(),
+                    action.getStatus(),
+                    action.getRevision(),
+                    true,
+                    existing == null ? null : existing.outcome(),
+                    existingNote,
+                    "Action already applied.");
+        }
+        if (action.getStatus() != ActionStatus.PENDING) {
+            throw new ConflictException("Action is " + action.getStatus() + " and cannot be confirmed.");
+        }
+
+        if (CMD_COURSEWORK_BATCH.equals(action.getCommandType())) {
+            return confirmCourseworkBatch(roomId, actor, action);
+        }
+        if (CMD_ROUTINE_CHANGE.equals(action.getCommandType())) {
+            return confirmRoutineChange(roomId, actor, action);
+        }
+        throw new BadRequestException("Unsupported classroom action type: " + action.getCommandType());
+    }
+
+    @Transactional
+    public ClassroomActionPreview repreview(Long roomId, Long actionId) {
+        User user = currentUser.get();
+        AssistantAction action = ownedAction(roomId, actionId, user);
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        requireActionPrivilege(actor, action.getCommandType());
+        if (action.getStatus() != ActionStatus.PENDING) {
+            throw new ConflictException("Only PENDING actions can be re-previewed.");
+        }
+
+        if (CMD_COURSEWORK_BATCH.equals(action.getCommandType())) {
+            CourseworkBatchPayload oldPayload = fromJson(action.getPayloadJson(), CourseworkBatchPayload.class);
+            ZoneId zone = parseTimeZone(oldPayload.timeZone());
+            List<CourseworkItemSpec> refreshedItems = new ArrayList<>();
+            List<CourseworkItemVersion> refreshedVersions = new ArrayList<>();
+            for (CourseworkItemSpec item : oldPayload.items()) {
+                if ("FORM".equals(item.kind())) {
+                    ClassForm form = formRepository.findByIdAndClassroomId(item.id(), roomId)
+                            .orElseThrow(() -> new ConflictException("Form '" + item.title() + "' no longer exists."));
+                    authorshipGuard.requireCanModify(roomId, form.getAuthor(), actor, "form");
+                    if (form.isArchived()) {
+                        throw new ConflictException("Form '" + form.getTitle() + "' is archived and cannot be edited.");
+                    }
+                    String targetUrl = item.updateUrl() ? item.afterUrl() : form.getUrl();
+                    Instant targetDue = item.updateDueAt() ? item.afterDueAt() : form.getDeadline();
+                    refreshedItems.add(new CourseworkItemSpec(
+                            "FORM", form.getId(), form.getTitle(),
+                            form.getUrl(), targetUrl, item.updateUrl(),
+                            form.getDeadline(), targetDue, item.updateDueAt(),
+                            formatInstant(form.getDeadline(), zone), formatInstant(targetDue, zone)));
+                    refreshedVersions.add(snapshotForm(form));
+                } else {
+                    Assignment asg = assignmentRepository.findByIdAndClassroomId(item.id(), roomId)
+                            .orElseThrow(() -> new ConflictException("Assignment '" + item.title() + "' no longer exists."));
+                    authorshipGuard.requireCanModify(roomId, asg.getAuthor(), actor, "assignment");
+                    if (asg.getStatus() == AssignmentStatus.CLOSED || asg.getStatus() == AssignmentStatus.ARCHIVED) {
+                        throw new ConflictException("Assignment '" + asg.getTitle() + "' is " + asg.getStatus()
+                                + " and cannot be edited.");
+                    }
+                    String targetUrl = item.updateUrl() ? item.afterUrl() : asg.getLink();
+                    Instant targetDue = item.updateDueAt() ? item.afterDueAt() : asg.getDueAt();
+                    refreshedItems.add(new CourseworkItemSpec(
+                            "ASSIGNMENT", asg.getId(), asg.getTitle(),
+                            asg.getLink(), targetUrl, item.updateUrl(),
+                            asg.getDueAt(), targetDue, item.updateDueAt(),
+                            formatInstant(asg.getDueAt(), zone), formatInstant(targetDue, zone)));
+                    refreshedVersions.add(snapshotAssignment(asg));
+                }
+            }
+            CourseworkBatchPayload refreshedPayload = new CourseworkBatchPayload(zone.getId(), List.copyOf(refreshedItems));
+            CourseworkVersionSnapshot refreshedSnapshot = new CourseworkVersionSnapshot(List.copyOf(refreshedVersions));
+            String payloadJson = toJson(refreshedPayload);
+            String snapshotJson = toJson(refreshedSnapshot);
+            String hash = sha256(CMD_COURSEWORK_BATCH + "|" + roomId + "|" + user.getId() + "|" + payloadJson + "|" + snapshotJson);
+            action.setPayloadJson(payloadJson);
+            action.setVersionSnapshotJson(snapshotJson);
+            action.setPreviewHash(hash);
+            action.bumpRevision();
+            actionRepository.saveAndFlush(action);
+            return toCourseworkPreview(action, refreshedPayload);
+        }
+
+        RoutineChangePayload oldPayload = fromJson(action.getPayloadJson(), RoutineChangePayload.class);
+        RoutineSlot slot = slotRepository.findByIdAndClassroomId(oldPayload.slotId(), roomId)
+                .orElseThrow(() -> new ConflictException("Routine slot no longer exists in this classroom."));
+        List<String> warnings = new ArrayList<>();
+        RoutineException existingEx = null;
+        if (oldPayload.recurring()) {
+            if ("RESCHEDULE".equals(oldPayload.actionKind())) {
+                routineService.checkRecurringOverlap(roomId, slot.getSection().getId(), oldPayload.afterDay(),
+                        oldPayload.afterStart(), oldPayload.afterEnd(), slot.getId());
+                warnings.addAll(formatTeacherConflicts(routineService.previewTeacherConflicts(
+                        roomId, slot.getId(), slot.getSection().getId(), oldPayload.afterDay(),
+                        oldPayload.afterStart(), oldPayload.afterEnd(), slot.getTeacher())));
+            }
+        } else {
+            if ("RESCHEDULE".equals(oldPayload.actionKind())) {
+                routineService.checkSingleDateOverlap(roomId, slot.getSection().getId(), oldPayload.targetDate(),
+                        oldPayload.afterStart(), oldPayload.afterEnd(), slot.getId());
+                warnings.addAll(formatTeacherConflicts(routineService.previewTeacherConflicts(
+                        roomId, slot.getId(), slot.getSection().getId(), oldPayload.targetDate().getDayOfWeek(),
+                        oldPayload.afterStart(), oldPayload.afterEnd(), slot.getTeacher())));
+            }
+            existingEx = exceptionRepository.findBySlotIdAndExceptionDate(slot.getId(), oldPayload.targetDate()).orElse(null);
+        }
+        RoutineChangePayload refreshed = new RoutineChangePayload(
+                oldPayload.mode(),
+                oldPayload.recurring(),
+                oldPayload.actionKind(),
+                slot.getId(),
+                slot.getSection().getId(),
+                slot.getSection().getName(),
+                slot.getSubject().getCode(),
+                slot.getSubject().getTitle(),
+                slot.getSubject().getId(),
+                slot.getTeacher() == null ? null : slot.getTeacher().getId(),
+                slot.getTeacher() == null ? null : slot.getTeacher().getName(),
+                oldPayload.targetDate(),
+                slot.getDay(),
+                slot.getStartTime(),
+                slot.getEndTime(),
+                slot.getRoom(),
+                "RESCHEDULE".equals(oldPayload.actionKind()) ? oldPayload.afterDay() : slot.getDay(),
+                "RESCHEDULE".equals(oldPayload.actionKind()) ? oldPayload.afterStart() : slot.getStartTime(),
+                "RESCHEDULE".equals(oldPayload.actionKind()) ? oldPayload.afterEnd() : slot.getEndTime(),
+                "RESCHEDULE".equals(oldPayload.actionKind()) ? oldPayload.afterRoom() : slot.getRoom(),
+                oldPayload.timeZone());
+        RoutineVersionSnapshot refreshedSnap = new RoutineVersionSnapshot(snapshotSlot(slot), snapshotException(existingEx));
+        String payloadJson = toJson(refreshed);
+        String snapshotJson = toJson(refreshedSnap);
+        String hash = sha256(CMD_ROUTINE_CHANGE + "|" + roomId + "|" + user.getId() + "|" + payloadJson + "|" + snapshotJson);
+        action.setPayloadJson(payloadJson);
+        action.setVersionSnapshotJson(snapshotJson);
+        action.setPreviewHash(hash);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+        return toRoutinePreview(action, refreshed, warnings);
+    }
+
+    @Transactional
+    public ClassroomActionTransitionResponse cancel(Long roomId, Long actionId) {
+        User user = currentUser.get();
+        AssistantAction action = ownedAction(roomId, actionId, user);
+        classrooms.requireMember(roomId);
+        if (action.getStatus() == ActionStatus.CANCELLED) {
+            return new ClassroomActionTransitionResponse(
+                    action.getId(), action.getStatus(), action.getRevision(), true, null, null, "Action already cancelled.");
+        }
+        ActionStatus next = AssistantActionStateFactory.from(action.getStatus()).cancel();
+        action.transitionTo(next);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, null, null, "Action cancelled.");
+    }
+
+    @Transactional
+    public ClassroomActionTransitionResponse undo(Long roomId, Long actionId) {
+        User user = currentUser.get();
+        AssistantAction action = ownedAction(roomId, actionId, user);
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        requireActionPrivilege(actor, action.getCommandType());
+
+        if (action.getStatus() == ActionStatus.UNDONE) {
+            return new ClassroomActionTransitionResponse(
+                    action.getId(), action.getStatus(), action.getRevision(), true, null, null, "Action already undone.");
+        }
+        ActionStatus next = AssistantActionStateFactory.from(action.getStatus()).undo();
+
+        if (CMD_COURSEWORK_BATCH.equals(action.getCommandType())) {
+            return undoCourseworkBatch(roomId, actor, action, next);
+        }
+        if (CMD_ROUTINE_CHANGE.equals(action.getCommandType())) {
+            return undoRoutineChange(roomId, actor, action, next);
+        }
+        throw new BadRequestException("Unsupported classroom action type: " + action.getCommandType());
+    }
+
+    @Transactional
+    public ClassroomActionTransitionResponse redo(Long roomId, Long actionId) {
+        User user = currentUser.get();
+        AssistantAction action = ownedAction(roomId, actionId, user);
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        requireActionPrivilege(actor, action.getCommandType());
+
+        if (action.getStatus() != ActionStatus.UNDONE) {
+            throw new ConflictException("Only UNDONE actions can be redone.");
+        }
+
+        if (CMD_COURSEWORK_BATCH.equals(action.getCommandType())) {
+            return redoCourseworkBatch(roomId, actor, action);
+        }
+        if (CMD_ROUTINE_CHANGE.equals(action.getCommandType())) {
+            return redoRoutineChange(roomId, actor, action);
+        }
+        throw new BadRequestException("Unsupported classroom action type: " + action.getCommandType());
+    }
+
+    @Transactional(readOnly = true)
+    public List<ClassroomActionSummary> listActions(Long roomId, ActionStatus status) {
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        return actionRepository.findAllByClassroomIdAndCreatedByAndStatusOrderByCreatedAtDesc(
+                        roomId, actor.getUser(), status).stream()
+                .map(a -> new ClassroomActionSummary(
+                        a.getId(),
+                        a.getPrompt(),
+                        a.getCommandType(),
+                        a.getStatus(),
+                        a.getPreviewHash(),
+                        a.getRevision(),
+                        a.getCreatedAt()))
+                .toList();
+    }
+
+    // ---- Question Answering ----
+
+    private ClassroomAssistantReply answerQuestion(Long roomId, User viewer, String prompt) {
+        List<Document> docs = documentCollector.collectForClassroom(roomId, viewer);
+        List<ScoredDocument> matches = retriever.topInDocuments(prompt, docs, SOURCE_LIMIT);
+        String context = matches.stream()
+                .map(m -> "- [" + m.document().sourceType() + "] " + m.document().title() + ": " + m.document().text())
+                .collect(Collectors.joining("\n"));
+        String answer = matches.isEmpty()
+                ? "I could not find matching information in this classroom's notices, coursework, or routine."
+                : llmClient.complete(SYSTEM_PROMPT + context, prompt);
+        List<AssistantSource> sources = matches.stream()
+                .map(m -> new AssistantSource(m.document().sourceType(), m.document().sourceId(), m.document().title()))
+                .toList();
+        return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, answer, sources, null);
+    }
+
+    // ---- Coursework Batch Prepare / Confirm / Undo / Redo ----
+
+    private ClassroomAssistantReply prepareCourseworkBatch(
+            Long roomId, ClassroomMember actor, String prompt, ParsedClassroomIntent intent, ZoneId zone) {
+        if (actor.getRole() != RoleName.TEACHER && actor.getRole() != RoleName.CR) {
+            return new ClassroomAssistantReply(
+                    AssistantReply.Type.ANSWER,
+                    "Only classroom teachers or CRs can update classroom coursework.",
+                    List.of(), null);
+        }
+
+        List<CourseworkItemSpec> specs = new ArrayList<>();
+        List<CourseworkItemVersion> versions = new ArrayList<>();
+
+        if (intent.genericDeadlineUpdate()) {
+            List<ClassForm> myForms = editableForms(roomId, actor, null);
+            List<Assignment> myAsgs = editableAssignments(roomId, actor, null);
+            int total = myForms.size() + myAsgs.size();
+            if (total == 0) {
+                return clarify("No editable forms or assignments owned by you were found in this classroom.");
+            }
+            if (total > 1) {
+                return clarify("Which item's deadline should I update? Please mention the form or assignment title. Editable items: "
+                        + describeCourseworkCandidates(myForms, myAsgs));
+            }
+            if (myForms.size() == 1) {
+                addFormSpec(myForms.get(0), null, false, intent.deadlineInstant(), true, zone, specs, versions);
+            } else {
+                addAssignmentSpec(myAsgs.get(0), null, false, intent.deadlineInstant(), true, zone, specs, versions);
+            }
+        } else {
+            if (intent.wantsFormUpdate()) {
+                List<ClassForm> candidates = editableForms(roomId, actor, intent.formTitleHint());
+                if (candidates.isEmpty()) {
+                    return clarify("No editable form matching your request was found under your authorship in this classroom.");
+                }
+                if (candidates.size() > 1) {
+                    return clarify("Multiple editable forms match your request ("
+                            + candidates.stream().map(ClassForm::getTitle).collect(Collectors.joining(", "))
+                            + "). Please specify the form title.");
+                }
+                ClassForm form = candidates.get(0);
+                boolean updateUrl = intent.formUrl() != null;
+                boolean updateDeadline = intent.deadlineInstant() != null;
+                addFormSpec(form, intent.formUrl(), updateUrl, intent.deadlineInstant(), updateDeadline, zone, specs, versions);
+            }
+
+            if (intent.wantsAssignmentUpdate()) {
+                List<Assignment> candidates = editableAssignments(roomId, actor, intent.assignmentTitleHint());
+                if (candidates.isEmpty()) {
+                    return clarify("No editable assignment matching your request was found under your authorship in this classroom.");
+                }
+                if (candidates.size() > 1) {
+                    return clarify("Multiple editable assignments match your request ("
+                            + candidates.stream().map(Assignment::getTitle).collect(Collectors.joining(", "))
+                            + "). Please specify the assignment title.");
+                }
+                Assignment asg = candidates.get(0);
+                boolean updateUrl = intent.assignmentUrl() != null;
+                boolean updateDue = intent.deadlineInstant() != null;
+                addAssignmentSpec(asg, intent.assignmentUrl(), updateUrl, intent.deadlineInstant(), updateDue, zone, specs, versions);
+            }
+        }
+
+        CourseworkBatchPayload payload = new CourseworkBatchPayload(zone.getId(), List.copyOf(specs));
+        CourseworkVersionSnapshot snapshot = new CourseworkVersionSnapshot(List.copyOf(versions));
+        String payloadJson = toJson(payload);
+        String snapshotJson = toJson(snapshot);
+        String hash = sha256(CMD_COURSEWORK_BATCH + "|" + roomId + "|" + actor.getUser().getId() + "|" + payloadJson + "|" + snapshotJson);
+
+        AssistantAction action = new AssistantAction(actor.getUser(), prompt, CMD_COURSEWORK_BATCH, payloadJson);
+        action.setClassroom(actor.getRoom());
+        action.setVersionSnapshotJson(snapshotJson);
+        action.setPreviewHash(hash);
+        action = actionRepository.saveAndFlush(action);
+
+        return new ClassroomAssistantReply(
+                AssistantReply.Type.CONFIRM,
+                "Review the coursework changes below and confirm to apply them.",
+                List.of(),
+                toCourseworkPreview(action, payload));
+    }
+
+    private ClassroomActionTransitionResponse confirmCourseworkBatch(
+            Long roomId, ClassroomMember actor, AssistantAction action) {
+        CourseworkBatchPayload payload = fromJson(action.getPayloadJson(), CourseworkBatchPayload.class);
+        CourseworkVersionSnapshot expectedSnap = fromJson(action.getVersionSnapshotJson(), CourseworkVersionSnapshot.class);
+        verifyCourseworkSnapshot(roomId, actor, expectedSnap);
+
+        List<Object> outcomes = new ArrayList<>();
+        List<CourseworkItemVersion> afterVersions = new ArrayList<>();
+        for (CourseworkItemSpec item : payload.items()) {
+            if ("FORM".equals(item.kind())) {
+                ClassroomFormResponse res = courseworkService.patchFormUrlAndDeadline(
+                        roomId, item.id(), item.afterUrl(), item.updateUrl(), item.afterDueAt(), item.updateDueAt());
+                outcomes.add(res);
+                afterVersions.add(snapshotForm(formRepository.findByIdAndClassroomId(item.id(), roomId).orElseThrow()));
+            } else {
+                ClassroomAssignmentResponse res = courseworkService.patchAssignmentLinkAndDueAt(
+                        roomId, item.id(), item.afterUrl(), item.updateUrl(), item.afterDueAt(), item.updateDueAt());
+                outcomes.add(res);
+                afterVersions.add(snapshotAssignment(assignmentRepository.findByIdAndClassroomId(item.id(), roomId).orElseThrow()));
+            }
+        }
+
+        String summary = summarizeCourseworkBatch(payload);
+        ClassroomNotificationResponse note = notificationService.publishIfAbsent(
+                actor.getRoom(),
+                null,
+                actor.getUser(),
+                "COURSEWORK_UPDATED",
+                "Coursework updated",
+                summary,
+                applyDedupeKey(action));
+
+        StoredExecutionResult execResult = new StoredExecutionResult(
+                CMD_COURSEWORK_BATCH,
+                null,
+                null,
+                null,
+                toJson(new CourseworkVersionSnapshot(List.copyOf(afterVersions))),
+                outcomes);
+        action.setResultJson(toJson(execResult));
+        action.transitionTo(ActionStatus.APPLIED);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, outcomes, note, "Coursework updates applied.");
+    }
+
+    private ClassroomActionTransitionResponse undoCourseworkBatch(
+            Long roomId, ClassroomMember actor, AssistantAction action, ActionStatus next) {
+        CourseworkBatchPayload payload = fromJson(action.getPayloadJson(), CourseworkBatchPayload.class);
+        StoredExecutionResult execResult = fromJson(action.getResultJson(), StoredExecutionResult.class);
+        CourseworkVersionSnapshot afterSnap = fromJson(execResult.afterVersionSnapshotJson(), CourseworkVersionSnapshot.class);
+        verifyCourseworkSnapshot(roomId, actor, afterSnap);
+
+        List<Object> outcomes = new ArrayList<>();
+        List<CourseworkItemVersion> restoredVersions = new ArrayList<>();
+        for (CourseworkItemSpec item : payload.items()) {
+            if ("FORM".equals(item.kind())) {
+                outcomes.add(courseworkService.patchFormUrlAndDeadline(
+                        roomId, item.id(), item.beforeUrl(), item.updateUrl(), item.beforeDueAt(), item.updateDueAt()));
+                restoredVersions.add(snapshotForm(formRepository.findByIdAndClassroomId(item.id(), roomId).orElseThrow()));
+            } else {
+                outcomes.add(courseworkService.patchAssignmentLinkAndDueAt(
+                        roomId, item.id(), item.beforeUrl(), item.updateUrl(), item.beforeDueAt(), item.updateDueAt()));
+                restoredVersions.add(snapshotAssignment(assignmentRepository.findByIdAndClassroomId(item.id(), roomId).orElseThrow()));
+            }
+        }
+
+        action.setVersionSnapshotJson(toJson(new CourseworkVersionSnapshot(List.copyOf(restoredVersions))));
+        action.transitionTo(next);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+
+        ClassroomNotificationResponse note = notificationService.publishIfAbsent(
+                actor.getRoom(),
+                null,
+                actor.getUser(),
+                "ACTION_REVERSED",
+                "Coursework update reversed",
+                "Reverted: " + summarizeCourseworkBatch(payload),
+                "assistant-action:" + action.getId() + ":undo:" + action.getRevision());
+
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, outcomes, note, "Coursework update undone.");
+    }
+
+    private ClassroomActionTransitionResponse redoCourseworkBatch(
+            Long roomId, ClassroomMember actor, AssistantAction action) {
+        CourseworkBatchPayload payload = fromJson(action.getPayloadJson(), CourseworkBatchPayload.class);
+        CourseworkVersionSnapshot expectedSnap = fromJson(action.getVersionSnapshotJson(), CourseworkVersionSnapshot.class);
+        verifyCourseworkSnapshot(roomId, actor, expectedSnap);
+
+        List<Object> outcomes = new ArrayList<>();
+        List<CourseworkItemVersion> afterVersions = new ArrayList<>();
+        for (CourseworkItemSpec item : payload.items()) {
+            if ("FORM".equals(item.kind())) {
+                outcomes.add(courseworkService.patchFormUrlAndDeadline(
+                        roomId, item.id(), item.afterUrl(), item.updateUrl(), item.afterDueAt(), item.updateDueAt()));
+                afterVersions.add(snapshotForm(formRepository.findByIdAndClassroomId(item.id(), roomId).orElseThrow()));
+            } else {
+                outcomes.add(courseworkService.patchAssignmentLinkAndDueAt(
+                        roomId, item.id(), item.afterUrl(), item.updateUrl(), item.afterDueAt(), item.updateDueAt()));
+                afterVersions.add(snapshotAssignment(assignmentRepository.findByIdAndClassroomId(item.id(), roomId).orElseThrow()));
+            }
+        }
+
+        StoredExecutionResult refreshedExec = new StoredExecutionResult(
+                CMD_COURSEWORK_BATCH, null, null, null,
+                toJson(new CourseworkVersionSnapshot(List.copyOf(afterVersions))), outcomes);
+        action.setResultJson(toJson(refreshedExec));
+        action.transitionTo(ActionStatus.APPLIED);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+
+        ClassroomNotificationResponse note = notificationService.publishIfAbsent(
+                actor.getRoom(),
+                null,
+                actor.getUser(),
+                "COURSEWORK_UPDATED",
+                "Coursework update reapplied",
+                summarizeCourseworkBatch(payload),
+                "assistant-action:" + action.getId() + ":redo:" + action.getRevision());
+
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, outcomes, note, "Coursework updates reapplied.");
+    }
+
+    // ---- Routine Cancel / Reschedule Prepare / Confirm / Undo / Redo ----
+
+    private ClassroomAssistantReply prepareRoutineChange(
+            Long roomId, ClassroomMember actor, String prompt, ParsedClassroomIntent intent, ZoneId zone) {
+        if (actor.getRole() != RoleName.CR) {
+            return new ClassroomAssistantReply(
+                    AssistantReply.Type.ANSWER,
+                    "Only a classroom CR can cancel or reschedule routine classes.",
+                    List.of(), null);
+        }
+
+        List<RoutineSlot> roomSlots = slotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(roomId);
+        List<RoutineSlot> matches = roomSlots.stream()
+                .filter(slot -> intent.dayOfWeek() == null || slot.getDay() == intent.dayOfWeek())
+                .filter(slot -> intent.teacherHint() == null || (slot.getTeacher() != null
+                        && slot.getTeacher().getName().toLowerCase(Locale.ROOT)
+                                .contains(intent.teacherHint().toLowerCase(Locale.ROOT))))
+                .filter(slot -> intent.subjectCode() == null
+                        || slot.getSubject().getCode().equalsIgnoreCase(intent.subjectCode()))
+                .filter(slot -> intent.sectionHint() == null || (slot.getSection() != null
+                        && slot.getSection().getName().equalsIgnoreCase(intent.sectionHint())))
+                .filter(slot -> intent.fromTime() == null || Objects.equals(slot.getStartTime(), intent.fromTime()))
+                .toList();
+
+        if (matches.isEmpty()) {
+            return new ClassroomAssistantReply(
+                    AssistantReply.Type.ANSWER,
+                    "No matching class slot was found in this classroom's routine.",
+                    List.of(), null);
+        }
+        if (matches.size() > 1) {
+            String candidates = matches.stream()
+                    .map(s -> (s.getSection() == null ? "General" : s.getSection().getName())
+                            + " · " + s.getSubject().getCode()
+                            + (s.getTeacher() == null ? "" : " · " + s.getTeacher().getName())
+                            + " · " + s.getDay() + " " + s.getStartTime() + "-" + s.getEndTime()
+                            + " (Room " + s.getRoom() + ")")
+                    .collect(Collectors.joining("; "));
+            return clarify("Multiple routine classes match your request: " + candidates
+                    + ". Which section, subject, or current time did you mean?");
+        }
+
+        RoutineSlot slot = matches.get(0);
+        boolean isCancel = intent.type() == ClassroomIntentType.CANCEL_CLASS;
+        boolean recurring = intent.recurring();
+
+        LocalDate targetDate = null;
+        if (!recurring) {
+            targetDate = intent.explicitDate() != null
+                    ? intent.explicitDate()
+                    : LocalDate.now(clock.withZone(zone)).with(TemporalAdjusters.nextOrSame(slot.getDay()));
+            if (targetDate.getDayOfWeek() != slot.getDay()) {
+                return clarify("Date " + targetDate + " is a " + targetDate.getDayOfWeek()
+                        + ", which does not match the slot's day " + slot.getDay() + ".");
+            }
+            if (!isCancel && intent.newDay() != null && intent.newDay() != slot.getDay()) {
+                return clarify("Single-occurrence rescheduling updates the time/room on " + targetDate
+                        + ". To move a class to " + intent.newDay()
+                        + ", ask for a recurring routine change.");
+            }
+        }
+
+        DayOfWeek afterDay = slot.getDay();
+        LocalTime afterStart = slot.getStartTime();
+        LocalTime afterEnd = slot.getEndTime();
+        String afterRoom = slot.getRoom();
+        List<String> warnings = new ArrayList<>();
+
+        if (!isCancel) {
+            afterDay = recurring && intent.newDay() != null ? intent.newDay() : slot.getDay();
+            afterStart = intent.newStartTime();
+            Duration originalDuration = Duration.between(slot.getStartTime(), slot.getEndTime());
+            afterEnd = intent.newEndTime() != null ? intent.newEndTime() : afterStart.plus(originalDuration);
+            if (!afterEnd.isAfter(afterStart)) {
+                return clarify("Rescheduled end time must be after " + afterStart + ".");
+            }
+            afterRoom = intent.newRoom() != null ? intent.newRoom() : slot.getRoom();
+
+            try {
+                if (recurring) {
+                    routineService.checkRecurringOverlap(
+                            roomId, slot.getSection().getId(), afterDay, afterStart, afterEnd, slot.getId());
+                } else {
+                    routineService.checkSingleDateOverlap(
+                            roomId, slot.getSection().getId(), targetDate, afterStart, afterEnd, slot.getId());
+                }
+            } catch (ConflictException overlap) {
+                return clarify(overlap.getMessage() + " Please choose another time.");
+            }
+
+            warnings.addAll(formatTeacherConflicts(routineService.previewTeacherConflicts(
+                    roomId, slot.getId(), slot.getSection().getId(), afterDay, afterStart, afterEnd, slot.getTeacher())));
+        }
+
+        RoutineException existingEx = recurring
+                ? null
+                : exceptionRepository.findBySlotIdAndExceptionDate(slot.getId(), targetDate).orElse(null);
+
+        RoutineChangePayload payload = new RoutineChangePayload(
+                recurring ? "RECURRING_TIMETABLE" : "SINGLE_OCCURRENCE",
+                recurring,
+                isCancel ? "CANCEL" : "RESCHEDULE",
+                slot.getId(),
+                slot.getSection().getId(),
+                slot.getSection().getName(),
+                slot.getSubject().getCode(),
+                slot.getSubject().getTitle(),
+                slot.getSubject().getId(),
+                slot.getTeacher() == null ? null : slot.getTeacher().getId(),
+                slot.getTeacher() == null ? null : slot.getTeacher().getName(),
+                targetDate,
+                slot.getDay(),
+                slot.getStartTime(),
+                slot.getEndTime(),
+                slot.getRoom(),
+                afterDay,
+                afterStart,
+                afterEnd,
+                afterRoom,
+                zone.getId());
+
+        RoutineVersionSnapshot snapshot = new RoutineVersionSnapshot(snapshotSlot(slot), snapshotException(existingEx));
+        String payloadJson = toJson(payload);
+        String snapshotJson = toJson(snapshot);
+        String hash = sha256(CMD_ROUTINE_CHANGE + "|" + roomId + "|" + actor.getUser().getId() + "|" + payloadJson + "|" + snapshotJson);
+
+        AssistantAction action = new AssistantAction(actor.getUser(), prompt, CMD_ROUTINE_CHANGE, payloadJson);
+        action.setClassroom(actor.getRoom());
+        action.setVersionSnapshotJson(snapshotJson);
+        action.setPreviewHash(hash);
+        action = actionRepository.saveAndFlush(action);
+
+        return new ClassroomAssistantReply(
+                AssistantReply.Type.CONFIRM,
+                "Review this routine change and confirm to apply it.",
+                List.of(),
+                toRoutinePreview(action, payload, warnings));
+    }
+
+    private ClassroomActionTransitionResponse confirmRoutineChange(
+            Long roomId, ClassroomMember actor, AssistantAction action) {
+        RoutineChangePayload payload = fromJson(action.getPayloadJson(), RoutineChangePayload.class);
+        RoutineVersionSnapshot expectedSnap = fromJson(action.getVersionSnapshotJson(), RoutineVersionSnapshot.class);
+        verifyRoutineSnapshot(roomId, payload, expectedSnap);
+
+        Object outcome;
+        Long e10ChangeId = null;
+        Long e10Revision = null;
+        Long createdExceptionId = null;
+        RoutineVersionSnapshot afterSnap;
+
+        if (!payload.recurring()) {
+            RoutineExceptionType type = "CANCEL".equals(payload.actionKind())
+                    ? RoutineExceptionType.CANCELLED
+                    : RoutineExceptionType.RESCHEDULED;
+            RoutineExceptionRequest req = new RoutineExceptionRequest(
+                    payload.targetDate(),
+                    type,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.afterStart() : null,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.afterEnd() : null,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.afterRoom() : null,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.teacherId() : null,
+                    "Assistant action #" + action.getId());
+            RoutineExceptionResponse res = routineService.upsertException(roomId, payload.slotId(), req);
+            exceptionRepository.flush();
+            RoutineException savedEx = exceptionRepository.findByIdAndClassroomId(res.id(), roomId).orElseThrow();
+            RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
+            createdExceptionId = savedEx.getId();
+            afterSnap = new RoutineVersionSnapshot(snapshotSlot(liveSlot), snapshotException(savedEx));
+            outcome = res;
+        } else {
+            if ("CANCEL".equals(payload.actionKind())) {
+                routineService.deleteSlot(roomId, payload.slotId());
+                outcome = Map.of("deletedSlotId", payload.slotId(), "section", payload.sectionName());
+                afterSnap = new RoutineVersionSnapshot(null, null);
+            } else {
+                SectionRoutineSlotRequest req = new SectionRoutineSlotRequest(
+                        payload.sectionId(),
+                        payload.afterDay(),
+                        payload.afterStart(),
+                        payload.afterEnd(),
+                        payload.afterRoom(),
+                        payload.subjectId(),
+                        payload.teacherId());
+                outcome = routineService.updateSlot(roomId, payload.slotId(), req);
+                RoutineSlot updated = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
+                afterSnap = new RoutineVersionSnapshot(snapshotSlot(updated), null);
+            }
+            RoutineChange change = routineService.latestRecordedChangeForSlot(
+                    roomId, actor.getUser().getId(), payload.slotId());
+            e10ChangeId = change.getId();
+            e10Revision = change.revision;
+            action.setOperationId(change.operationId);
+        }
+
+        ClassSection section = classrooms.requireSection(roomId, payload.sectionId());
+        String summary = summarizeRoutineChange(payload);
+        String eventType = "CANCEL".equals(payload.actionKind()) ? "ROUTINE_CLASS_CANCELLED" : "ROUTINE_CLASS_RESCHEDULED";
+        ClassroomNotificationResponse note = notificationService.publishIfAbsent(
+                actor.getRoom(),
+                section,
+                actor.getUser(),
+                eventType,
+                "Routine updated (" + payload.sectionName() + ")",
+                summary,
+                applyDedupeKey(action));
+
+        StoredExecutionResult execResult = new StoredExecutionResult(
+                CMD_ROUTINE_CHANGE,
+                e10ChangeId,
+                e10Revision,
+                createdExceptionId,
+                toJson(afterSnap),
+                outcome);
+        action.setResultJson(toJson(execResult));
+        action.transitionTo(ActionStatus.APPLIED);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, outcome, note, "Routine change applied.");
+    }
+
+    private ClassroomActionTransitionResponse undoRoutineChange(
+            Long roomId, ClassroomMember actor, AssistantAction action, ActionStatus next) {
+        RoutineChangePayload payload = fromJson(action.getPayloadJson(), RoutineChangePayload.class);
+        StoredExecutionResult execResult = fromJson(action.getResultJson(), StoredExecutionResult.class);
+        RoutineVersionSnapshot beforeSnap = fromJson(action.getVersionSnapshotJson(), RoutineVersionSnapshot.class);
+
+        Object outcome;
+        if (payload.recurring()) {
+            routineService.transition(roomId, execResult.e10ChangeId(), execResult.e10Revision(), false, payload.sectionId(), null);
+            RoutineChange updatedChange = routineService.findChange(roomId, actor.getUser().getId(), execResult.e10ChangeId());
+            StoredExecutionResult nextExec = new StoredExecutionResult(
+                    execResult.kind(), execResult.e10ChangeId(), updatedChange.revision,
+                    execResult.createdExceptionId(), execResult.afterVersionSnapshotJson(), execResult.outcome());
+            action.setResultJson(toJson(nextExec));
+            outcome = Map.of("e10ChangeId", updatedChange.getId(), "e10State", updatedChange.state.name());
+        } else {
+            RoutineVersionSnapshot afterSnap = fromJson(execResult.afterVersionSnapshotJson(), RoutineVersionSnapshot.class);
+            verifyRoutineSnapshot(roomId, payload, afterSnap);
+            if (!beforeSnap.exception().existed()) {
+                routineService.deleteException(roomId, execResult.createdExceptionId());
+                RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
+                action.setVersionSnapshotJson(toJson(new RoutineVersionSnapshot(snapshotSlot(liveSlot), snapshotException(null))));
+            } else {
+                RoutineExceptionVersion prev = beforeSnap.exception();
+                routineService.upsertException(roomId, payload.slotId(), new RoutineExceptionRequest(
+                        payload.targetDate(),
+                        prev.type(),
+                        prev.overrideStartTime(),
+                        prev.overrideEndTime(),
+                        prev.overrideRoom(),
+                        prev.overrideTeacherId(),
+                        prev.note()));
+                exceptionRepository.flush();
+                RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
+                RoutineException restored = exceptionRepository.findBySlotIdAndExceptionDate(payload.slotId(), payload.targetDate()).orElse(null);
+                action.setVersionSnapshotJson(toJson(new RoutineVersionSnapshot(snapshotSlot(liveSlot), snapshotException(restored))));
+            }
+            outcome = Map.of("slotId", payload.slotId(), "date", payload.targetDate().toString(), "undone", true);
+        }
+
+        action.transitionTo(next);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+
+        ClassSection section = classrooms.requireSection(roomId, payload.sectionId());
+        ClassroomNotificationResponse note = notificationService.publishIfAbsent(
+                actor.getRoom(),
+                section,
+                actor.getUser(),
+                "ACTION_REVERSED",
+                "Routine change reversed (" + payload.sectionName() + ")",
+                "Reverted: " + summarizeRoutineChange(payload),
+                "assistant-action:" + action.getId() + ":undo:" + action.getRevision());
+
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, outcome, note, "Routine change undone.");
+    }
+
+    private ClassroomActionTransitionResponse redoRoutineChange(
+            Long roomId, ClassroomMember actor, AssistantAction action) {
+        RoutineChangePayload payload = fromJson(action.getPayloadJson(), RoutineChangePayload.class);
+        StoredExecutionResult execResult = fromJson(action.getResultJson(), StoredExecutionResult.class);
+        RoutineVersionSnapshot expectedSnap = fromJson(action.getVersionSnapshotJson(), RoutineVersionSnapshot.class);
+
+        Object outcome;
+        if (payload.recurring()) {
+            routineService.transition(roomId, execResult.e10ChangeId(), execResult.e10Revision(), true, payload.sectionId(), null);
+            RoutineChange updatedChange = routineService.findChange(roomId, actor.getUser().getId(), execResult.e10ChangeId());
+            StoredExecutionResult nextExec = new StoredExecutionResult(
+                    execResult.kind(), execResult.e10ChangeId(), updatedChange.revision,
+                    execResult.createdExceptionId(), execResult.afterVersionSnapshotJson(), execResult.outcome());
+            action.setResultJson(toJson(nextExec));
+            outcome = Map.of("e10ChangeId", updatedChange.getId(), "e10State", updatedChange.state.name());
+        } else {
+            verifyRoutineSnapshot(roomId, payload, expectedSnap);
+            if ("RESCHEDULE".equals(payload.actionKind())) {
+                routineService.checkSingleDateOverlap(
+                        roomId, payload.sectionId(), payload.targetDate(), payload.afterStart(), payload.afterEnd(), payload.slotId());
+            }
+            RoutineExceptionType type = "CANCEL".equals(payload.actionKind())
+                    ? RoutineExceptionType.CANCELLED
+                    : RoutineExceptionType.RESCHEDULED;
+            RoutineExceptionResponse res = routineService.upsertException(roomId, payload.slotId(), new RoutineExceptionRequest(
+                    payload.targetDate(),
+                    type,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.afterStart() : null,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.afterEnd() : null,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.afterRoom() : null,
+                    type == RoutineExceptionType.RESCHEDULED ? payload.teacherId() : null,
+                    "Assistant action #" + action.getId()));
+            exceptionRepository.flush();
+            RoutineException savedEx = exceptionRepository.findByIdAndClassroomId(res.id(), roomId).orElseThrow();
+            RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
+            RoutineVersionSnapshot afterSnap = new RoutineVersionSnapshot(snapshotSlot(liveSlot), snapshotException(savedEx));
+            StoredExecutionResult nextExec = new StoredExecutionResult(
+                    execResult.kind(), null, null, savedEx.getId(), toJson(afterSnap), res);
+            action.setResultJson(toJson(nextExec));
+            outcome = res;
+        }
+
+        action.transitionTo(ActionStatus.APPLIED);
+        action.bumpRevision();
+        actionRepository.saveAndFlush(action);
+
+        ClassSection section = classrooms.requireSection(roomId, payload.sectionId());
+        String eventType = "CANCEL".equals(payload.actionKind()) ? "ROUTINE_CLASS_CANCELLED" : "ROUTINE_CLASS_RESCHEDULED";
+        ClassroomNotificationResponse note = notificationService.publishIfAbsent(
+                actor.getRoom(),
+                section,
+                actor.getUser(),
+                eventType,
+                "Routine change reapplied (" + payload.sectionName() + ")",
+                summarizeRoutineChange(payload),
+                "assistant-action:" + action.getId() + ":redo:" + action.getRevision());
+
+        return new ClassroomActionTransitionResponse(
+                action.getId(), action.getStatus(), action.getRevision(), false, outcome, note, "Routine change reapplied.");
+    }
+
+    // ---- Ownership, Snapshot Verification, Previews & Helpers ----
+
+    private AssistantAction ownedAction(Long roomId, Long actionId, User user) {
+        AssistantAction action = actionRepository.findLockedById(actionId)
+                .orElseThrow(() -> new ResourceNotFoundException("AssistantAction", actionId));
+        if (action.getClassroom() == null || !Objects.equals(action.getClassroom().getId(), roomId)) {
+            throw new ResourceNotFoundException("AssistantAction", actionId);
+        }
+        if (!Objects.equals(action.getCreatedBy().getId(), user.getId())) {
+            throw new ForbiddenOperationException("Only the requesting user can confirm or change this preview.");
+        }
+        return action;
+    }
+
+    private static void requireActionPrivilege(ClassroomMember actor, String commandType) {
+        if (CMD_ROUTINE_CHANGE.equals(commandType) && actor.getRole() != RoleName.CR) {
+            throw new ForbiddenOperationException("Only a classroom CR can execute routine changes.");
+        }
+        if (CMD_COURSEWORK_BATCH.equals(commandType)
+                && actor.getRole() != RoleName.CR
+                && actor.getRole() != RoleName.TEACHER) {
+            throw new ForbiddenOperationException("Only classroom staff can execute coursework updates.");
+        }
+    }
+
+    private List<ClassForm> editableForms(Long roomId, ClassroomMember actor, String titleHint) {
+        return formRepository.findByClassroomIdOrderByIdDesc(roomId).stream()
+                .filter(f -> !f.isArchived())
+                .filter(f -> canModifyForm(roomId, f, actor))
+                .filter(f -> titleHint == null
+                        || f.getTitle().toLowerCase(Locale.ROOT).contains(titleHint.toLowerCase(Locale.ROOT)))
+                .toList();
+    }
+
+    private List<Assignment> editableAssignments(Long roomId, ClassroomMember actor, String titleHint) {
+        return assignmentRepository.findByClassroomIdOrderByIdDesc(roomId).stream()
+                .filter(a -> a.getStatus() != AssignmentStatus.CLOSED && a.getStatus() != AssignmentStatus.ARCHIVED)
+                .filter(a -> canModifyAssignment(roomId, a, actor))
+                .filter(a -> titleHint == null
+                        || a.getTitle().toLowerCase(Locale.ROOT).contains(titleHint.toLowerCase(Locale.ROOT)))
+                .toList();
+    }
+
+    private boolean canModifyForm(Long roomId, ClassForm form, ClassroomMember actor) {
+        if (Objects.equals(form.getAuthor().getId(), actor.getUser().getId())) {
+            return true;
+        }
+        return !authorshipGuard.isTeacherAuthor(roomId, form.getAuthor()) && actor.getRole() == RoleName.CR;
+    }
+
+    private boolean canModifyAssignment(Long roomId, Assignment asg, ClassroomMember actor) {
+        if (Objects.equals(asg.getAuthor().getId(), actor.getUser().getId())) {
+            return true;
+        }
+        return !authorshipGuard.isTeacherAuthor(roomId, asg.getAuthor()) && actor.getRole() == RoleName.CR;
+    }
+
+    private void verifyCourseworkSnapshot(Long roomId, ClassroomMember actor, CourseworkVersionSnapshot snapshot) {
+        for (CourseworkItemVersion expected : snapshot.items()) {
+            if ("FORM".equals(expected.kind())) {
+                ClassForm live = formRepository.findByIdAndClassroomId(expected.id(), roomId)
+                        .orElseThrow(() -> new ConflictException("Form '" + expected.title() + "' was deleted; please re-preview."));
+                authorshipGuard.requireCanModify(roomId, live.getAuthor(), actor, "form");
+                CourseworkItemVersion current = snapshotForm(live);
+                if (!versionsMatch(expected, current)) {
+                    throw new ConflictException("Form '" + live.getTitle()
+                            + "' changed after preview; please re-preview before confirming.");
+                }
+            } else {
+                Assignment live = assignmentRepository.findByIdAndClassroomId(expected.id(), roomId)
+                        .orElseThrow(() -> new ConflictException("Assignment '" + expected.title() + "' was deleted; please re-preview."));
+                authorshipGuard.requireCanModify(roomId, live.getAuthor(), actor, "assignment");
+                CourseworkItemVersion current = snapshotAssignment(live);
+                if (!versionsMatch(expected, current)) {
+                    throw new ConflictException("Assignment '" + live.getTitle()
+                            + "' changed after preview; please re-preview before confirming.");
+                }
+            }
+        }
+    }
+
+    private void verifyRoutineSnapshot(Long roomId, RoutineChangePayload payload, RoutineVersionSnapshot expected) {
+        RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId)
+                .orElseThrow(() -> new ConflictException("Routine slot was deleted after preview; please re-preview."));
+        RoutineSlotVersion currentSlot = snapshotSlot(liveSlot);
+        if (!slotVersionsMatch(expected.slot(), currentSlot)) {
+            throw new ConflictException("Routine slot was edited after preview; please re-preview before confirming.");
+        }
+        if (!payload.recurring()) {
+            RoutineException liveEx = exceptionRepository
+                    .findBySlotIdAndExceptionDate(payload.slotId(), payload.targetDate())
+                    .orElse(null);
+            RoutineExceptionVersion currentEx = snapshotException(liveEx);
+            if (!exceptionVersionsMatch(expected.exception(), currentEx)) {
+                throw new ConflictException("Date exception was modified after preview; please re-preview before confirming.");
+            }
+        }
+    }
+
+    private static boolean versionsMatch(CourseworkItemVersion a, CourseworkItemVersion b) {
+        return Objects.equals(trunc(a.updatedAt()), trunc(b.updatedAt()))
+                && Objects.equals(a.title(), b.title())
+                && Objects.equals(a.url(), b.url())
+                && Objects.equals(trunc(a.dueAt()), trunc(b.dueAt()))
+                && Objects.equals(a.statusOrArchived(), b.statusOrArchived());
+    }
+
+    private static boolean slotVersionsMatch(RoutineSlotVersion a, RoutineSlotVersion b) {
+        if (a == null || b == null) {
+            return Objects.equals(a, b);
+        }
+        return Objects.equals(trunc(a.updatedAt()), trunc(b.updatedAt()))
+                && Objects.equals(a.sectionId(), b.sectionId())
+                && a.day() == b.day()
+                && Objects.equals(a.startTime(), b.startTime())
+                && Objects.equals(a.endTime(), b.endTime())
+                && Objects.equals(a.room(), b.room())
+                && Objects.equals(a.subjectId(), b.subjectId())
+                && Objects.equals(a.teacherId(), b.teacherId());
+    }
+
+    private static boolean exceptionVersionsMatch(RoutineExceptionVersion a, RoutineExceptionVersion b) {
+        if (a == null || b == null) {
+            return Objects.equals(a, b);
+        }
+        return a.existed() == b.existed()
+                && Objects.equals(a.exceptionId(), b.exceptionId())
+                && Objects.equals(trunc(a.updatedAt()), trunc(b.updatedAt()))
+                && a.type() == b.type()
+                && Objects.equals(a.overrideStartTime(), b.overrideStartTime())
+                && Objects.equals(a.overrideEndTime(), b.overrideEndTime())
+                && Objects.equals(a.overrideRoom(), b.overrideRoom())
+                && Objects.equals(a.overrideTeacherId(), b.overrideTeacherId())
+                && Objects.equals(a.note(), b.note());
+    }
+
+    private static Instant trunc(Instant value) {
+        return value == null ? null : value.truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    private static CourseworkItemVersion snapshotForm(ClassForm form) {
+        return new CourseworkItemVersion(
+                "FORM",
+                form.getId(),
+                form.getUpdatedAt(),
+                form.getTitle(),
+                form.getUrl(),
+                form.getDeadline(),
+                Boolean.toString(form.isArchived()));
+    }
+
+    private static CourseworkItemVersion snapshotAssignment(Assignment asg) {
+        return new CourseworkItemVersion(
+                "ASSIGNMENT",
+                asg.getId(),
+                asg.getUpdatedAt(),
+                asg.getTitle(),
+                asg.getLink(),
+                asg.getDueAt(),
+                asg.getStatus().name());
+    }
+
+    private static RoutineSlotVersion snapshotSlot(RoutineSlot slot) {
+        if (slot == null) {
+            return null;
+        }
+        return new RoutineSlotVersion(
+                slot.getId(),
+                slot.getUpdatedAt(),
+                slot.getSection() == null ? null : slot.getSection().getId(),
+                slot.getDay(),
+                slot.getStartTime(),
+                slot.getEndTime(),
+                slot.getRoom(),
+                slot.getSubject().getId(),
+                slot.getTeacher() == null ? null : slot.getTeacher().getId());
+    }
+
+    private static RoutineExceptionVersion snapshotException(RoutineException ex) {
+        if (ex == null) {
+            return new RoutineExceptionVersion(false, null, null, null, null, null, null, null, null);
+        }
+        return new RoutineExceptionVersion(
+                true,
+                ex.getId(),
+                ex.getUpdatedAt(),
+                ex.getType(),
+                ex.getOverrideStartTime(),
+                ex.getOverrideEndTime(),
+                ex.getOverrideRoom(),
+                ex.getOverrideTeacher() == null ? null : ex.getOverrideTeacher().getId(),
+                ex.getNote());
+    }
+
+    private void addFormSpec(
+            ClassForm form, String newUrl, boolean updateUrl, Instant newDeadline, boolean updateDeadline,
+            ZoneId zone, List<CourseworkItemSpec> specs, List<CourseworkItemVersion> versions) {
+        String effectiveUrl = updateUrl ? newUrl : form.getUrl();
+        Instant effectiveDeadline = updateDeadline ? newDeadline : form.getDeadline();
+        specs.add(new CourseworkItemSpec(
+                "FORM", form.getId(), form.getTitle(),
+                form.getUrl(), effectiveUrl, updateUrl,
+                form.getDeadline(), effectiveDeadline, updateDeadline,
+                formatInstant(form.getDeadline(), zone), formatInstant(effectiveDeadline, zone)));
+        versions.add(snapshotForm(form));
+    }
+
+    private void addAssignmentSpec(
+            Assignment asg, String newLink, boolean updateLink, Instant newDueAt, boolean updateDueAt,
+            ZoneId zone, List<CourseworkItemSpec> specs, List<CourseworkItemVersion> versions) {
+        String effectiveLink = updateLink ? newLink : asg.getLink();
+        Instant effectiveDue = updateDueAt ? newDueAt : asg.getDueAt();
+        specs.add(new CourseworkItemSpec(
+                "ASSIGNMENT", asg.getId(), asg.getTitle(),
+                asg.getLink(), effectiveLink, updateLink,
+                asg.getDueAt(), effectiveDue, updateDueAt,
+                formatInstant(asg.getDueAt(), zone), formatInstant(effectiveDue, zone)));
+        versions.add(snapshotAssignment(asg));
+    }
+
+    private ClassroomActionPreview toCourseworkPreview(AssistantAction action, CourseworkBatchPayload payload) {
+        List<Map<String, Object>> beforeList = new ArrayList<>();
+        List<Map<String, Object>> afterList = new ArrayList<>();
+        for (CourseworkItemSpec item : payload.items()) {
+            Map<String, Object> b = new LinkedHashMap<>();
+            b.put("kind", item.kind());
+            b.put("id", item.id());
+            b.put("title", item.title());
+            b.put("url", item.beforeUrl());
+            b.put("deadline", item.beforeDueFormatted());
+            beforeList.add(b);
+
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("kind", item.kind());
+            a.put("id", item.id());
+            a.put("title", item.title());
+            a.put("url", item.afterUrl());
+            a.put("deadline", item.afterDueFormatted());
+            afterList.add(a);
+        }
+        return new ClassroomActionPreview(
+                action.getId(),
+                CMD_COURSEWORK_BATCH,
+                "COURSEWORK_BATCH (" + payload.items().size() + " item" + (payload.items().size() == 1 ? "" : "s") + ")",
+                summarizeCourseworkBatch(payload),
+                action.getPreviewHash(),
+                payload.timeZone(),
+                beforeList,
+                afterList,
+                List.of(),
+                "All approved classroom members",
+                action.getStatus(),
+                action.getRevision());
+    }
+
+    private ClassroomActionPreview toRoutinePreview(
+            AssistantAction action, RoutineChangePayload payload, List<String> warnings) {
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("section", payload.sectionName());
+        before.put("subject", payload.subjectCode() + " " + payload.subjectTitle());
+        before.put("teacher", payload.teacherName());
+        before.put("day", payload.beforeDay().name());
+        if (payload.targetDate() != null) {
+            before.put("date", payload.targetDate().toString());
+        }
+        before.put("time", payload.beforeStart() + "-" + payload.beforeEnd());
+        before.put("room", payload.beforeRoom());
+        before.put("status", "SCHEDULED");
+
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("section", payload.sectionName());
+        after.put("subject", payload.subjectCode() + " " + payload.subjectTitle());
+        after.put("teacher", payload.teacherName());
+        if ("CANCEL".equals(payload.actionKind())) {
+            after.put("status", payload.recurring() ? "REMOVED_FROM_TIMETABLE" : "CANCELLED_ON_DATE");
+            if (payload.targetDate() != null) {
+                after.put("date", payload.targetDate().toString());
+            }
+        } else {
+            after.put("status", payload.recurring() ? "RECURRING_UPDATED" : "RESCHEDULED_ON_DATE");
+            after.put("day", payload.afterDay().name());
+            if (payload.targetDate() != null) {
+                after.put("date", payload.targetDate().toString());
+            }
+            after.put("time", payload.afterStart() + "-" + payload.afterEnd());
+            after.put("room", payload.afterRoom());
+        }
+
+        String scopeLabel = payload.recurring()
+                ? "RECURRING_TIMETABLE (every " + payload.beforeDay() + ")"
+                : "ONE_OCCURRENCE (" + payload.targetDate() + ") — recurring timetable preserved";
+
+        return new ClassroomActionPreview(
+                action.getId(),
+                CMD_ROUTINE_CHANGE,
+                scopeLabel,
+                summarizeRoutineChange(payload),
+                action.getPreviewHash(),
+                payload.timeZone(),
+                before,
+                after,
+                List.copyOf(warnings),
+                "Section " + payload.sectionName() + " students and classroom staff",
+                action.getStatus(),
+                action.getRevision());
+    }
+
+    private static String summarizeCourseworkBatch(CourseworkBatchPayload payload) {
+        return payload.items().stream()
+                .map(i -> i.kind().toLowerCase(Locale.ROOT) + " '" + i.title() + "'")
+                .collect(Collectors.joining(" and ", "Update ", " (" + payload.timeZone() + ")"));
+    }
+
+    private static String summarizeRoutineChange(RoutineChangePayload payload) {
+        String verb = "CANCEL".equals(payload.actionKind()) ? "Cancel " : "Reschedule ";
+        String target = payload.subjectCode() + " (" + payload.sectionName()
+                + (payload.teacherName() == null ? "" : ", " + payload.teacherName()) + ")";
+        if (payload.recurring()) {
+            return verb + "recurring " + payload.beforeDay() + " " + target
+                    + ("RESCHEDULE".equals(payload.actionKind())
+                    ? " to " + payload.afterDay() + " " + payload.afterStart() + "-" + payload.afterEnd()
+                    : "");
+        }
+        return verb + target + " on " + payload.targetDate()
+                + ("RESCHEDULE".equals(payload.actionKind())
+                ? " to " + payload.afterStart() + "-" + payload.afterEnd()
+                : "");
+    }
+
+    private static String describeCourseworkCandidates(List<ClassForm> forms, List<Assignment> assignments) {
+        List<String> labels = new ArrayList<>();
+        forms.forEach(f -> labels.add("Form: " + f.getTitle()));
+        assignments.forEach(a -> labels.add("Assignment: " + a.getTitle()));
+        return String.join(", ", labels);
+    }
+
+    private static List<String> formatTeacherConflicts(List<TeacherConflict> conflicts) {
+        return conflicts.stream()
+                .map(c -> "Teacher conflict: " + c.teacherName() + " also teaches " + c.subjectCode()
+                        + " in Section " + c.conflictingSectionName() + " on " + c.day()
+                        + " " + c.start() + "-" + c.end())
+                .toList();
+    }
+
+    private static ClassroomAssistantReply clarify(String question) {
+        return new ClassroomAssistantReply(AssistantReply.Type.CLARIFY, question, List.of(), null);
+    }
+
+    private static ZoneId parseTimeZone(String timeZone) {
+        if (timeZone == null || timeZone.isBlank()) {
+            return ZoneId.of(DEFAULT_ZONE);
+        }
+        try {
+            return ZoneId.of(timeZone.trim());
+        } catch (DateTimeException ex) {
+            throw new BadRequestException("Invalid timeZone: " + timeZone);
+        }
+    }
+
+    private static String formatInstant(Instant instant, ZoneId zone) {
+        if (instant == null) {
+            return null;
+        }
+        return ZonedDateTime.ofInstant(instant, zone).format(PREVIEW_DT);
+    }
+
+    private static String applyDedupeKey(AssistantAction action) {
+        return "assistant-action:" + action.getId() + ":apply";
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize classroom assistant state", ex);
+        }
+    }
+
+    private <T> T fromJson(String json, Class<T> type) {
+        try {
+            return objectMapper.readValue(json, type);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to parse classroom assistant state", ex);
+        }
+    }
+
+    private static String sha256(String input) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+}
