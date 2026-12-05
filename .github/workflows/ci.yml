@@ -2,28 +2,34 @@ name: CI
 
 on:
   push:
-    branches: [develop, main]   # runs after a merge (or push) into develop / main
+    branches:
+      - develop
+      - main
+
   pull_request:
-    branches: [develop, main]   # runs on every PR under review into develop / main
-  workflow_dispatch:            # optional manual run from the Actions tab
-# Pushes to feature/* or docs/* branches alone do NOT trigger CI;
-# they are checked once a PR into develop/main is opened.
+    branches:
+      - develop
+      - main
+
+  workflow_dispatch:
 
 permissions:
   contents: read
+  checks: write
 
-# Cancel an older run of the same branch/PR when a new commit is pushed
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-and-test:
-    name: build-and-test
+    name: Build and Test
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: backend
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,7 +38,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
           cache: maven
 
       - name: Build and run tests
@@ -45,3 +51,26 @@ jobs:
           name: surefire-reports
           path: backend/target/surefire-reports/
           if-no-files-found: ignore
+
+      - name: Publish test report
+        if: always()
+        uses: dorny/test-reporter@v1
+        with:
+          name: JUnit test results
+          path: |
+            backend/target/surefire-reports/*.xml
+            backend/target/failsafe-reports/*.xml
+          reporter: java-junit
+          fail-on-empty: false
+
+  docker-build:
+    name: Docker Build
+    needs: build-and-test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t classsync-api:ci ./backend
