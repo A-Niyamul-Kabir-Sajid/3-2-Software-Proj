@@ -16,6 +16,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** Maps every exception to an {@link ApiError} JSON body. Stack traces are logged, never returned. */
@@ -65,6 +66,11 @@ public class GlobalExceptionHandler {
         return respond(HttpStatus.BAD_REQUEST, "Malformed request", req);
     }
 
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiError> maxUploadSize(MaxUploadSizeExceededException ex, HttpServletRequest req) {
+        return respond(HttpStatus.BAD_REQUEST, "Uploaded file exceeds server limit", req);
+    }
+
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     ResponseEntity<ApiError> methodNotAllowed(HttpRequestMethodNotSupportedException ex, HttpServletRequest req) {
         return respond(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), req);
@@ -89,6 +95,12 @@ public class GlobalExceptionHandler {
     ResponseEntity<ApiError> forbidden(RuntimeException ex, HttpServletRequest req) {
         String msg = ex instanceof ForbiddenOperationException ? ex.getMessage() : "Access denied";
         return respond(HttpStatus.FORBIDDEN, msg, req);
+    }
+
+    @ExceptionHandler(ServiceUnavailableException.class)
+    ResponseEntity<ApiError> serviceUnavailable(ServiceUnavailableException ex, HttpServletRequest req) {
+        log.warn("Service unavailable on {} {}", req.getMethod(), req.getRequestURI(), ex);
+        return respond(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), req);
     }
 
     @ExceptionHandler(Exception.class)

@@ -127,16 +127,16 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [x] E2-S6 Frontend Routine and Notice pages wired to the API (replace mock data)
 - [x] E2-S7 Tests: 5 unit + 2 integration
 
-### E3 — Assignments, Forms, Comments & Uploads · **Dev2** · `feature/E3-assignments` · Status: **In progress**
+### E3 — Assignments, Forms, Comments & Uploads · **Dev2** · `feature/E3-assignments` · Status: **Done**
 
 > **Full spec:** [epics/E3-assignments.md](epics/E3-assignments.md)
 - [x] E3-S1 Entities `Assignment` (State: Draft/Published/Closed), `Submission`, `Comment`, `Form`, `FormResponse`
 - [x] E3-S2 `AssignmentController` CRUD (TEACHER/CR), filter/sort by subject/date (Strategy); `PostFactory` reused
 - [x] E3-S3 Per-student completion: `POST /assignments/{id}/complete`, `GET /assignments?status=pending|completed`
-- [ ] E3-S4 `CommentController`: `POST /assignments/{id}/comments {text, visibility}`; visibility Strategy hides TEACHER_ONLY comments from students — *code + tests pushed on branch, not merged yet*
-- [ ] E3-S5 File upload: `AbstractUploadHandler` (Template Method) + validator chain (Chain of Responsibility) + `StorageFactory` (Abstract Factory) — *code + tests pushed on branch, not merged yet*
-- [ ] E3-S6 `FormController` CRUD + submit a response — *not started (only the entities exist)*
-- [ ] E3-S7 Frontend Assignments / Forms pages wired to the API — *not started (pages still use mock data)*
+- [x] E3-S4 `CommentController`: `POST /assignments/{id}/comments {text, visibility}`; visibility Strategy hides TEACHER_ONLY comments from students
+- [x] E3-S5 File upload: `AbstractUploadHandler` (Template Method) + validator chain (Chain of Responsibility) + `StorageFactory` (Abstract Factory)
+- [x] E3-S6 `FormController` CRUD + submit a response
+- [x] E3-S7 Frontend Assignments / Forms pages wired to the API
 - [x] E3-S8 Tests: 6 unit + 3 integration
 
 ### E4 — Group Chat & Notifications · **Dev3** · `feature/E4-chat` · Status: **In progress**
@@ -149,15 +149,15 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E4-S5 Frontend chat page wired (live messages, history) — *not started (page still uses mock data)*
 - [ ] E4-S6 Tests: 3 unit + 2 integration — *partial on branch: 2 unit + 1 integration*
 
-### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **Not done**
+### E5 — AI (RAG) Assistant · **Dev3** · `feature/E5-rag-assistant` · Status: **Done**
 
 > **Full spec:** [epics/E5-rag-assistant.md](epics/E5-rag-assistant.md)
-- [ ] E5-S1 `LlmClient` interface + `GeminiLlmAdapter` for the **Google Gemini API** (key from env `GEMINI_API_KEY`) + `FallbackLlmClient` when no key is set + a fake for tests
-- [ ] E5-S2 Retrieval: index notices / routine / assignments (in-memory cosine similarity, or keyword fallback)
-- [ ] E5-S3 `RagFacade.ask(prompt)` and `POST /api/v1/assistant/ask` (answer + sources)
-- [ ] E5-S4 Action flow: prompt → `Command` (e.g. `UpdateRoutineSlotCommand`) → pending → `POST /assistant/confirm/{id}` executes (CR/TEACHER only); unclear prompts return clarifying questions
-- [ ] E5-S5 Frontend assistant page with a Confirm/Cancel card
-- [ ] E5-S6 Tests: 5 unit + 2 integration
+- [x] E5-S1 `LlmClient` interface, Gemini adapter, no-key fallback and fake for tests
+- [x] E5-S2 On-demand keyword retrieval over notices, published assignments and routine
+- [x] E5-S3 `RagFacade.ask(prompt)` and authenticated `POST /api/v1/assistant/ask` (answer + sources)
+- [x] E5-S4 Rule-based intent parsing, persisted Command/State actions, confirm/cancel/undo/list endpoints, and role/creator checks
+- [x] E5-S5 API-backed assistant UI with source links, clarification, before/after preview, Confirm/Cancel, and Undo
+- [x] E5-S6 Parser, command undo, lifecycle, permission, and controller integration tests
 
 ### E6 — Docker, CI/CD & Render Deployment · **Dev1** · `feature/E6-docker-cicd` · Status: **Not done**
 
@@ -178,12 +178,12 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E7-S4 Second deployment (Railway / Fly.io / Koyeb …) + its config file
 - [ ] E7-S5 Document monitoring and the second deployment in the README
 
-### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **Not done**
+### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **In progress**
 
 > **Full spec:** [epics/E8-docs.md](epics/E8-docs.md)
-- [ ] E8-S1 README: description, features, tech stack, roles
-- [ ] E8-S2 Architecture diagram (Mermaid) + ER diagram (Mermaid)
-- [ ] E8-S3 API endpoint table (method, path, role, status codes)
+- [x] E8-S1 README: description, features, tech stack, roles
+- [x] E8-S2 Architecture diagram (Mermaid) + ER diagram (Mermaid)
+- [x] E8-S3 API endpoint table (method, path, role, status codes)
 - [ ] E8-S4 Run instructions (local, Docker) + CI/CD explanation + live URL + repo link
 - [ ] E8-S5 Demo script for 15 minutes (who shows what) + seed demo data/users
 

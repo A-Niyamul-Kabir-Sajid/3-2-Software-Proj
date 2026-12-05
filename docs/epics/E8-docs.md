@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Not done** |
+| Status | **In progress** |
 | Owner | Dev2 |
 | Reviewer | Dev1 |
 | Branch | `feature/E8-docs` (can be opened several times: `feature/E8-docs-api`, `feature/E8-docs-final`) |
@@ -61,6 +61,6 @@ Add 2–3 copy-paste `curl` examples (register, login, create a notice with the 
 
 ## Definition of Done
 - [ ] The README contains: description, architecture diagram, ER diagram, API endpoints, run instructions, CI/CD explanation, live URL, repo link
-- [ ] `docs/API.md` is complete for every merged endpoint
+- [x] `docs/API.md` is complete for every merged endpoint
 - [ ] `docs/DEMO_SCRIPT.md` exists, and the demo seed works
 - [ ] `docs/agent.md` updated
