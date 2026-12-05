@@ -1005,8 +1005,8 @@
       <p class="sub">${reg ? 'Students and CRs can register here. Teachers are added by the admin.' : 'Log in to see your routine, notices and assignments.'}</p>
       <form id="authForm" class="card auth" novalidate>
         ${reg ? '<input name="name" placeholder="Full name" autocomplete="name" required maxlength="100">' : ''}
-        <input name="email" type="email" placeholder="Email" autocomplete="email" required>
-        <input name="password" type="password" placeholder="Password${reg ? ' (8+ chars, letters and digits)' : ''}" autocomplete="${reg ? 'new-password' : 'current-password'}" required>
+        <label>Email<input name="email" type="email" autocomplete="email" required></label>
+        <label>Password${reg ? ' (8+ chars, letters and digits)' : ''}<input name="password" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" required></label>
         ${reg ? '<select name="role" aria-label="Role"><option value="STUDENT">Student</option><option value="CR">CR</option></select>' : ''}
         <p class="err" id="authErr" role="alert"></p>
         <button class="btn" type="submit">${reg ? 'Register' : 'Log in'}</button>

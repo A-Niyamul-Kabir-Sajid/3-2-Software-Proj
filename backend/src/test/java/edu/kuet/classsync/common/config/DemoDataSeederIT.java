@@ -67,10 +67,10 @@ class DemoDataSeederIT {
                     assertThat(u.hasRole(RoleName.TEACHER)).isTrue();
                     assertThat(u.getName()).isEqualTo("Nabil Faiyaz Sadi Sir");
                 });
-        assertThat(userRepository.findByEmail(DemoDataSeeder.SHAOWN_TEACHER_EMAIL)).get()
+        assertThat(userRepository.findByEmail(DemoDataSeeder.SHAWON_TEACHER_EMAIL)).get()
                 .satisfies(u -> {
                     assertThat(u.hasRole(RoleName.TEACHER)).isTrue();
-                    assertThat(u.getName()).isEqualTo("Shaown Sir");
+                    assertThat(u.getName()).isEqualTo("Md. Nazirul Hasan Shawon Sir");
                 });
         assertThat(userRepository.findByEmail(DemoDataSeeder.STUDENT1_EMAIL)).get()
                 .matches(u -> u.hasRole(RoleName.STUDENT));
@@ -87,6 +87,8 @@ class DemoDataSeederIT {
         assertThat(commentRepository.count()).isEqualTo(2);
         assertThat(classFormRepository.count()).isEqualTo(1);
 
+        assertThat(classroomSlotTeacherClashes()).isEmpty();
+
         long usersBefore = userRepository.count();
         demoDataSeeder.run(new DefaultApplicationArguments());
 
@@ -98,6 +100,27 @@ class DemoDataSeederIT {
         assertThat(submissionRepository.count()).isEqualTo(1);
         assertThat(commentRepository.count()).isEqualTo(2);
         assertThat(classFormRepository.count()).isEqualTo(1);
+    }
+
+    /** Pairs of classroom routine slots where the same teacher overlaps on the same day. */
+    private java.util.List<String> classroomSlotTeacherClashes() {
+        java.util.List<edu.kuet.classsync.routine.entity.RoutineSlot> slots = routineSlotRepository.findAll().stream()
+                .filter(s -> s.getClassroom() != null && s.getTeacher() != null)
+                .toList();
+        java.util.List<String> clashes = new java.util.ArrayList<>();
+        for (int i = 0; i < slots.size(); i++) {
+            for (int j = i + 1; j < slots.size(); j++) {
+                var a = slots.get(i);
+                var b = slots.get(j);
+                if (a.getTeacher().getId().equals(b.getTeacher().getId())
+                        && a.getDay() == b.getDay()
+                        && a.getStartTime().isBefore(b.getEndTime())
+                        && b.getStartTime().isBefore(a.getEndTime())) {
+                    clashes.add(a.getDay() + " " + a.getStartTime() + " vs " + b.getStartTime());
+                }
+            }
+        }
+        return clashes;
     }
 
     @Test

@@ -72,6 +72,10 @@ public class User extends BaseEntity {
 
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
 
+    public void rename(String newName) { this.name = newName; }
+
+    public void changeEmail(String newEmail) { this.email = normalizeEmail(newEmail); }
+
     public void replaceRoles(Collection<Role> newRoles) {
         roles.clear();
         roles.addAll(newRoles);

@@ -58,7 +58,9 @@ public class DemoDataSeeder implements ApplicationRunner {
     public static final String CR_EMAIL = "cr@classsync.demo";
     public static final String TEACHER_EMAIL = "teacher@classsync.demo";
     public static final String NABIL_TEACHER_EMAIL = "nabil.teacher@classsync.demo";
-    public static final String SHAOWN_TEACHER_EMAIL = "shaown.teacher@classsync.demo";
+    public static final String SHAWON_TEACHER_EMAIL = "shawon.teacher@classsync.demo";
+    public static final String SHAWON_TEACHER_NAME = "Md. Nazirul Hasan Shawon Sir";
+    private static final String LEGACY_SHAWON_EMAIL = "shaown.teacher@classsync.demo";
     public static final String STUDENT1_EMAIL = "student1@classsync.demo";
     public static final String STUDENT2_EMAIL = "student2@classsync.demo";
 
@@ -108,7 +110,8 @@ public class DemoDataSeeder implements ApplicationRunner {
         User cr = ensureUser("Rafsun Riasat", CR_EMAIL, RoleName.CR);
         User waliulSir = ensureUser("Waliul Sir", TEACHER_EMAIL, RoleName.TEACHER);
         User nabilSir = ensureUser("Nabil Faiyaz Sadi Sir", NABIL_TEACHER_EMAIL, RoleName.TEACHER);
-        User shaownSir = ensureUser("Shaown Sir", SHAOWN_TEACHER_EMAIL, RoleName.TEACHER);
+        migrateLegacyShawonAccount();
+        User shawonSir = ensureUser(SHAWON_TEACHER_NAME, SHAWON_TEACHER_EMAIL, RoleName.TEACHER);
         User student1 = ensureUser("Nadia Student", STUDENT1_EMAIL, RoleName.STUDENT);
         User student2 = ensureUser("Tariq Student", STUDENT2_EMAIL, RoleName.STUDENT);
 
@@ -121,7 +124,7 @@ public class DemoDataSeeder implements ApplicationRunner {
         subjects.put("CSE 3217", ensureSubject("CSE 3217", "Mobile Computing", List.of()));
         subjects.put("CSE 3218", ensureSubject("CSE 3218", "Mobile Computing Laboratory", List.of()));
         subjects.put("CSE 3219", ensureSubject("CSE 3219", "Software Engineering and Project Management", List.of(nabilSir)));
-        subjects.put("CSE 3220", ensureSubject("CSE 3220", "Software Engineering and Project Management Laboratory", List.of(shaownSir)));
+        subjects.put("CSE 3220", ensureSubject("CSE 3220", "Software Engineering and Project Management Laboratory", List.of(shawonSir, nabilSir)));
         subjects.put("CSE 3230", ensureSubject("CSE 3230", "Technical Writing and Seminar", List.of()));
         subjects.put("HUM 3247", ensureSubject("HUM 3247", "Engineers and Society", List.of()));
 
@@ -129,10 +132,10 @@ public class DemoDataSeeder implements ApplicationRunner {
         Subject ai = subjects.get("CSE 3209");
         Subject seTheory = subjects.get("CSE 3219");
 
-        seedLegacyRoutineSlots(ai, seTheory, seLab, waliulSir, nabilSir, shaownSir);
-        classroomDemoSeeder.seedKuetCse32Classroom(cr, waliulSir, nabilSir, shaownSir, student1, student2, subjects);
+        seedLegacyRoutineSlots(ai, seTheory, seLab, waliulSir, nabilSir, shawonSir);
+        classroomDemoSeeder.seedKuetCse32Classroom(cr, waliulSir, nabilSir, shawonSir, student1, student2, subjects);
         seedNotices(cr, waliulSir);
-        seedAssignmentsAndComments(seLab, ai, seTheory, shaownSir, cr, student1);
+        seedAssignmentsAndComments(seLab, ai, seTheory, shawonSir, cr, student1);
         seedForms(cr);
 
         log.info("Demo data check complete (users: {}, subjects: {}, routineSlots: {}, notices: {}, assignments: {}, forms: {})",
@@ -145,9 +148,28 @@ public class DemoDataSeeder implements ApplicationRunner {
                 .orElseGet(() -> roleRepository.save(new Role(roleName)));
     }
 
+    /** Renames the earlier misspelt demo teacher account in place so linked slots/subjects stay intact. */
+    private void migrateLegacyShawonAccount() {
+        String target = User.normalizeEmail(SHAWON_TEACHER_EMAIL);
+        if (userRepository.findByEmail(target).isPresent()) {
+            return;
+        }
+        userRepository.findByEmail(User.normalizeEmail(LEGACY_SHAWON_EMAIL)).ifPresent(u -> {
+            u.changeEmail(target);
+            u.rename(SHAWON_TEACHER_NAME);
+            userRepository.save(u);
+        });
+    }
+
     private User ensureUser(String name, String email, RoleName roleName) {
         String normalized = User.normalizeEmail(email);
-        return userRepository.findByEmail(normalized).orElseGet(() -> {
+        return userRepository.findByEmail(normalized).map(existing -> {
+            if (!name.equals(existing.getName())) {
+                existing.rename(name);
+                return userRepository.save(existing);
+            }
+            return existing;
+        }).orElseGet(() -> {
             Role role = ensureRole(roleName);
             return userRepository.save(User.builder()
                     .name(name)
@@ -169,7 +191,7 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     private void seedLegacyRoutineSlots(Subject ai, Subject seTheory, Subject seLab,
-                                        User waliulSir, User nabilSir, User shaownSir) {
+                                        User waliulSir, User nabilSir, User shawonSir) {
         boolean hasLegacySlots = routineSlotRepository.findAllByOrderByDayAscStartTimeAsc().stream()
                 .anyMatch(s -> s.getClassroom() == null);
         if (hasLegacySlots) {
@@ -179,9 +201,9 @@ public class DemoDataSeeder implements ApplicationRunner {
                 new RoutineSlot(DayOfWeek.SUNDAY, LocalTime.of(8, 0), LocalTime.of(10, 30), "CSE-305", ai, waliulSir),
                 new RoutineSlot(DayOfWeek.SUNDAY, LocalTime.of(10, 40), LocalTime.of(11, 30), "B-306", ai, waliulSir),
                 new RoutineSlot(DayOfWeek.MONDAY, LocalTime.of(11, 30), LocalTime.of(12, 20), "B-102", seTheory, nabilSir),
-                new RoutineSlot(DayOfWeek.MONDAY, LocalTime.of(14, 30), LocalTime.of(17, 0), "CSE-103", seLab, shaownSir),
+                new RoutineSlot(DayOfWeek.MONDAY, LocalTime.of(14, 30), LocalTime.of(17, 0), "CSE-103", seLab, shawonSir),
                 new RoutineSlot(DayOfWeek.TUESDAY, LocalTime.of(11, 30), LocalTime.of(12, 20), "B-306", seTheory, nabilSir),
-                new RoutineSlot(DayOfWeek.THURSDAY, LocalTime.of(11, 30), LocalTime.of(12, 20), "B-102", seTheory, nabilSir)
+                new RoutineSlot(DayOfWeek.THURSDAY, LocalTime.of(11, 30), LocalTime.of(12, 20), "B-102", seTheory, null)
         ));
     }
 

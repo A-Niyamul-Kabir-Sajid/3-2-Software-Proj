@@ -43,15 +43,15 @@ public class ClassroomDemoSeeder {
             User cr,
             User waliulSir,
             User nabilSir,
-            User shaownSir,
+            User shawonSir,
             User student1,
             User student2,
             Map<String, Subject> subjects) {
-        Classroom room = members.findByUserIdOrderById(cr.getId()).stream()
-                .map(ClassroomMember::getRoom)
-                .filter(r -> DEMO_ROOM_NAME.equals(r.getName()) && r.getLegacyMarker() == null)
-                .findFirst()
-                .orElseGet(() -> rooms.save(new Classroom(DEMO_ROOM_NAME, cr)));
+        // Membership and routine edits (including departures) must survive demo restarts.
+        if (rooms.existsByCreatorIdAndNameAndLegacyMarkerIsNull(cr.getId(), DEMO_ROOM_NAME)) {
+            return;
+        }
+        Classroom room = rooms.save(new Classroom(DEMO_ROOM_NAME, cr));
 
         ClassSection secA = ensureSection(room, "SEC - A");
         ClassSection secB = ensureSection(room, "SEC - B");
@@ -62,17 +62,13 @@ public class ClassroomDemoSeeder {
         }
         ensureMember(room, waliulSir, RoleName.TEACHER, true);
         ensureMember(room, nabilSir, RoleName.TEACHER, true);
-        ensureMember(room, shaownSir, RoleName.TEACHER, true);
+        ensureMember(room, shawonSir, RoleName.TEACHER, true);
 
         ClassroomMember s1Member = ensureMember(room, student1, RoleName.STUDENT, true);
         if (s1Member.getSection() == null) {
             s1Member.setSection(secA);
         }
         ensureMember(room, student2, RoleName.STUDENT, false);
-
-        if (!slots.findByClassroomIdOrderByDayAscStartTimeAsc(room.getId()).isEmpty()) {
-            return;
-        }
 
         List<RoutineSlot> seeded = new ArrayList<>(44);
         // SEC - A (KUET CSE 3rd Year 2nd Term)
@@ -85,10 +81,10 @@ public class ClassroomDemoSeeder {
         add(seeded, room, secA, DayOfWeek.MONDAY, 10, 40, 11, 30, "B-102", subjects.get("CSE 3217"), null);
         add(seeded, room, secA, DayOfWeek.MONDAY, 11, 30, 12, 20, "B-102", subjects.get("CSE 3219"), nabilSir);
         add(seeded, room, secA, DayOfWeek.MONDAY, 12, 20, 13, 10, "B-102", subjects.get("CSE 3209"), waliulSir);
-        add(seeded, room, secA, DayOfWeek.MONDAY, 14, 30, 17, 0, "CSE-103", subjects.get("CSE 3220"), shaownSir);
+        add(seeded, room, secA, DayOfWeek.MONDAY, 14, 30, 17, 0, "CSE-103", subjects.get("CSE 3220"), shawonSir);
 
         add(seeded, room, secA, DayOfWeek.TUESDAY, 8, 0, 10, 30, "CSE-305", subjects.get("CSE 3210"), waliulSir);
-        add(seeded, room, secA, DayOfWeek.TUESDAY, 10, 40, 11, 30, "B-306", subjects.get("CSE 3209"), waliulSir);
+        add(seeded, room, secA, DayOfWeek.TUESDAY, 10, 40, 11, 30, "B-306", subjects.get("CSE 3209"), null); // (TR)
         add(seeded, room, secA, DayOfWeek.TUESDAY, 11, 30, 12, 20, "B-306", subjects.get("CSE 3219"), nabilSir);
         add(seeded, room, secA, DayOfWeek.TUESDAY, 12, 20, 13, 10, "B-306", subjects.get("HUM 3247"), null);
 
@@ -99,7 +95,7 @@ public class ClassroomDemoSeeder {
 
         add(seeded, room, secA, DayOfWeek.THURSDAY, 9, 40, 10, 30, "B-102", subjects.get("HUM 3247"), null);
         add(seeded, room, secA, DayOfWeek.THURSDAY, 10, 40, 11, 30, "B-102", subjects.get("CSE 3217"), null);
-        add(seeded, room, secA, DayOfWeek.THURSDAY, 11, 30, 12, 20, "B-102", subjects.get("CSE 3219"), nabilSir);
+        add(seeded, room, secA, DayOfWeek.THURSDAY, 11, 30, 12, 20, "B-102", subjects.get("CSE 3219"), null); // (EK)
         add(seeded, room, secA, DayOfWeek.THURSDAY, 12, 20, 13, 10, "B-102", subjects.get("CSE 3211"), null);
         add(seeded, room, secA, DayOfWeek.THURSDAY, 14, 30, 17, 0, "CSE-306/501", subjects.get("CSE 3230"), null);
 
@@ -108,14 +104,14 @@ public class ClassroomDemoSeeder {
         add(seeded, room, secB, DayOfWeek.SUNDAY, 10, 40, 11, 30, "B-502", subjects.get("CSE 3217"), null);
         add(seeded, room, secB, DayOfWeek.SUNDAY, 11, 30, 12, 20, "B-502", subjects.get("CSE 3209"), waliulSir);
         add(seeded, room, secB, DayOfWeek.SUNDAY, 12, 20, 13, 10, "B-502", subjects.get("CSE 3211"), null);
-        add(seeded, room, secB, DayOfWeek.SUNDAY, 14, 30, 17, 0, "CSE-103", subjects.get("CSE 3220"), shaownSir);
+        add(seeded, room, secB, DayOfWeek.SUNDAY, 14, 30, 17, 0, "CSE-103", subjects.get("CSE 3220"), shawonSir);
 
         add(seeded, room, secB, DayOfWeek.MONDAY, 9, 40, 10, 30, "B-306", subjects.get("CSE 3209"), waliulSir);
         add(seeded, room, secB, DayOfWeek.MONDAY, 10, 40, 11, 30, "B-306", subjects.get("CSE 3219"), nabilSir);
         add(seeded, room, secB, DayOfWeek.MONDAY, 11, 30, 12, 20, "B-306", subjects.get("CSE 3217"), null);
         add(seeded, room, secB, DayOfWeek.MONDAY, 14, 30, 17, 0, "CSE-305", subjects.get("CSE 3210"), waliulSir);
 
-        add(seeded, room, secB, DayOfWeek.TUESDAY, 8, 0, 8, 50, "B-306", subjects.get("CSE 3209"), waliulSir);
+        add(seeded, room, secB, DayOfWeek.TUESDAY, 8, 0, 8, 50, "B-306", subjects.get("CSE 3209"), null); // (TR)
         add(seeded, room, secB, DayOfWeek.TUESDAY, 8, 50, 9, 40, "B-306", subjects.get("CSE 3219"), nabilSir);
         add(seeded, room, secB, DayOfWeek.TUESDAY, 9, 40, 10, 30, "B-306", subjects.get("HUM 3247"), null);
         add(seeded, room, secB, DayOfWeek.TUESDAY, 10, 40, 13, 10, "B-306", subjects.get("CSE 3200"), null);
@@ -127,7 +123,7 @@ public class ClassroomDemoSeeder {
 
         add(seeded, room, secB, DayOfWeek.THURSDAY, 8, 50, 9, 40, "B-306", subjects.get("CSE 3217"), null);
         add(seeded, room, secB, DayOfWeek.THURSDAY, 9, 40, 10, 30, "B-306", subjects.get("CSE 3211"), null);
-        add(seeded, room, secB, DayOfWeek.THURSDAY, 10, 40, 11, 30, "B-306", subjects.get("CSE 3219"), nabilSir);
+        add(seeded, room, secB, DayOfWeek.THURSDAY, 10, 40, 11, 30, "B-306", subjects.get("CSE 3219"), null); // (EK)
         add(seeded, room, secB, DayOfWeek.THURSDAY, 11, 30, 12, 20, "B-306", subjects.get("HUM 3247"), null);
         add(seeded, room, secB, DayOfWeek.THURSDAY, 14, 30, 17, 0, "CSE-306/501", subjects.get("CSE 3230"), null);
 
