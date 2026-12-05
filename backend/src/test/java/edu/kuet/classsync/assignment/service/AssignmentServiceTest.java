@@ -18,6 +18,7 @@ import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.subject.entity.Subject;
 import edu.kuet.classsync.subject.repository.SubjectRepository;
 import edu.kuet.classsync.upload.repository.AttachmentRepository;
@@ -42,6 +43,7 @@ class AssignmentServiceTest {
     @Mock AttachmentRepository attachmentRepository;
     @Mock CurrentUserProvider currentUser;
     @Mock AssignmentSortRegistry sortRegistry;
+    @Mock BusinessMetrics businessMetrics;
     @InjectMocks AssignmentService service;
 
     private static User user(long id, RoleName role) {
@@ -81,6 +83,21 @@ class AssignmentServiceTest {
         assertThatThrownBy(() -> service.complete(10L))
                 .isInstanceOf(ConflictException.class);
         verify(submissionRepository, never()).save(any());
+    }
+
+    @Test
+    void complete_newSubmission_incrementsBusinessMetric() {
+        User teacher = user(1L, RoleName.TEACHER);
+        User student = user(2L, RoleName.STUDENT);
+        Assignment published = assignment(10L, AssignmentStatus.PUBLISHED, teacher);
+        given(currentUser.get()).willReturn(student);
+        given(assignmentRepository.findById(10L)).willReturn(Optional.of(published));
+        given(submissionRepository.existsByAssignmentIdAndStudentId(10L, 2L)).willReturn(false);
+        given(submissionRepository.save(any())).willAnswer(invocation -> invocation.getArgument(0));
+
+        service.complete(10L);
+
+        verify(businessMetrics).assignmentCompleted();
     }
 
     @Test

@@ -62,7 +62,7 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E4 | Group Chat & Notifications | Dev3 | `feature/E4-classroom-chat-notifications` | In review |
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
-| E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
+| E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | In review |
 | E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In review |
 | E9 | Classroom membership and onboarding | Unassigned | `feature/E9-classroom-membership` | In progress |
 | E10 | Durable routine history, preview, undo and redo | Unassigned | Local work on the E9 baseline | Implemented and tested locally |
@@ -75,8 +75,8 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 115 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 73 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 116 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 78 |
 
 ## 6. Notes / decisions log
 - E4: Finished classroom-scoped live chat, presence, and durable live notifications (`V016__classroom_chat_and_private_notifications.sql`, `chat_messages` with `client_message_id` dedup, `classroom_notification_recipients`). `/ws` STOMP connections authenticate JWTs on `CONNECT` and enforce approved classroom membership in `StompAuthChannelInterceptor` across `/topic/classrooms/{roomId}/*` and `/app/classrooms/{roomId}/chat.send` (`ClassChatRoom` Mediator + multi-session per-room presence). `WebSocketNotificationListener` (`AFTER_COMMIT`) dispatches room/section notifications to `/topic/classrooms/{roomId}/notifications` and E13 `privateTargeted=true` notifications exclusively to `/user/{email}/queue/notifications`. `ClassroomCourseworkService`, `SectionRoutineService`, and `ClassroomDiscussionService` persist notifications inside business transactions, `GET /api/v1/classrooms/{roomId}/notifications?afterId=` supports reconnect catch-up, and `frontend/js/chat.js` + `frontend/js/app.js` wire room chat, live presence, catch-up, and `#toast` popups.
@@ -102,3 +102,4 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 - E5-S4/S6: focused tests cover action parsing and clarification, routine command undo, lifecycle conflicts, notice creation/undo, role enforcement, and the controller routes.
 - E8 (S1–S3): `README.md` expanded with Live URLs placeholders, team/roles, features, verified design-pattern map, Mermaid Architecture/ER/CI-CD diagrams, and API overview; `docs/API.md` expanded with notice/assistant `curl` examples and audited against merged E1/E2/E3/E5 endpoints (E4/E6/E7 slots marked pending merge/deployment for E8-S4/S5 + final pass).
 - E8 (S4–S5): Added `DemoDataSeeder` (gated by `app.demo-data=true` / `DEMO_DATA`), `DemoDataSeederIT`, `docs/DEMO_SCRIPT.md`, and README run/env-var/Git-workflow/CI-CD sections; Live URLs and E4 demo chat messages to be filled in once E4/E6/E7 merge.
+- E7: Actuator/Micrometer, HTTP Basic-protected `/actuator/prometheus`, provisioned Prometheus & Grafana (`monitoring/**`), `docker-compose.yml` monitoring stack, `deploy/fly/fly.toml`, and `ActuatorIT` rebased onto `develop`.

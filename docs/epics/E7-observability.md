@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Not done** |
+| Status | **In review** |
 | Owner | Dev3 |
 | Reviewer | Dev1 |
 | Branch | `feature/E7-observability` |
@@ -28,6 +28,7 @@ Expose application metrics, scrape them with Prometheus, visualise them in a pro
   ```
 - Security (update E1's `SecurityConfig`): `/actuator/health/**` and `/actuator/info` are public; `/actuator/prometheus` is allowed with HTTP Basic for the user `PROMETHEUS_USER`/`PROMETHEUS_PASSWORD` (env), or restricted to the internal docker network. Pick one and document it. Everything else under `/actuator/**` requires ADMIN.
 - Custom business metrics (a Micrometer `Counter`): `classsync_notices_created_total`, `classsync_assignments_completed_total`, `classsync_chat_messages_total`, incremented in the respective services.
+- Prometheus uses HTTP Basic authentication (`PROMETHEUS_USER`/`PROMETHEUS_PASSWORD`); expose the password to the scraper through a read-only secret file, never in the Prometheus config or repository.
 
 ### E7-S2 Prometheus
 - `monitoring/prometheus/prometheus.yml`:
@@ -64,7 +65,7 @@ Choose one platform that runs Docker, e.g. **Railway**, **Fly.io** or **Koyeb**:
 - Use a managed PostgreSQL there (or point to a separate DB) with the same env vars as Render.
 - Optional: add a GitHub Actions job deploying to it on push to `main` (e.g. `flyctl deploy` with the `FLY_API_TOKEN` secret).
 
-**Acceptance:** a second public URL serves `/api/v1/health` = UP.
+**Acceptance:** a second public URL serves `/api/v1/health` = UP. Configuration and runbook are prepared; the project owner must provision the Fly app/database and record the resulting URL.
 
 ### E7-S5 Documentation
 Add a README section **"Monitoring"** (how to open Prometheus and Grafana, plus a screenshot) and a section **"Second deployment"** (platform, config file, step-by-step commands, env vars, URL).
@@ -77,4 +78,4 @@ Bonus epics have no quota, but add:
 ## Definition of Done
 - [ ] Prometheus target UP; Grafana dashboard live in compose
 - [ ] Second platform URL works
-- [ ] README sections written; `docs/agent.md` updated
+- [x] README sections written; `docs/agent.md` updated
