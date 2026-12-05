@@ -111,7 +111,7 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [x] E2-S6 Frontend Routine and Notice pages wired to the API (replace mock data)
 - [x] E2-S7 Tests: 5 unit + 2 integration
 
-### E3 — Assignments, Forms, Comments & Uploads · **Dev2** · `feature/E3-assignments` · Status: **In review**
+### E3 — Assignments, Forms, Comments & Uploads · **Dev2** · `feature/E3-assignments` · Status: **Done**
 
 > **Full spec:** [epics/E3-assignments.md](epics/E3-assignments.md)
 - [x] E3-S1 Entities `Assignment` (State: Draft/Published/Closed), `Submission`, `Comment`, `Form`, `FormResponse`
@@ -162,12 +162,12 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E7-S4 Second deployment (Railway / Fly.io / Koyeb …) + its config file
 - [ ] E7-S5 Document monitoring and the second deployment in the README
 
-### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **Not done**
+### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **In progress**
 
 > **Full spec:** [epics/E8-docs.md](epics/E8-docs.md)
-- [ ] E8-S1 README: description, features, tech stack, roles
-- [ ] E8-S2 Architecture diagram (Mermaid) + ER diagram (Mermaid)
-- [ ] E8-S3 API endpoint table (method, path, role, status codes)
+- [x] E8-S1 README: description, features, tech stack, roles
+- [x] E8-S2 Architecture diagram (Mermaid) + ER diagram (Mermaid)
+- [x] E8-S3 API endpoint table (method, path, role, status codes)
 - [ ] E8-S4 Run instructions (local, Docker) + CI/CD explanation + live URL + repo link
 - [ ] E8-S5 Demo script for 15 minutes (who shows what) + seed demo data/users
 
