@@ -63,13 +63,13 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
 | E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
-| E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In progress |
+| E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In review |
 
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 74 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 41 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 73 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 44 |
 
 ## 6. Notes / decisions log
 - Roles are `ADMIN`, `CR`, `TEACHER`, `STUDENT`, the guideline's ADMIN/SELLER/BUYER adapted to the class domain.
@@ -84,3 +84,4 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 - E5: Assistant Q&A uses a Gemini `LlmClient` adapter or deterministic no-key fallback and on-demand keyword retrieval from notices, published assignments, and routines. Rule-based commands create persisted pending actions; only their creator can confirm/cancel/undo, with CR/Teacher role checks on mutations and source-backed replies in the frontend.
 - E5-S4/S6: focused tests cover action parsing and clarification, routine command undo, lifecycle conflicts, notice creation/undo, role enforcement, and the controller routes.
 - E8 (S1–S3): `README.md` expanded with Live URLs placeholders, team/roles, features, verified design-pattern map, Mermaid Architecture/ER/CI-CD diagrams, and API overview; `docs/API.md` expanded with notice/assistant `curl` examples and audited against merged E1/E2/E3/E5 endpoints (E4/E6/E7 slots marked pending merge/deployment for E8-S4/S5 + final pass).
+- E8 (S4–S5): Added `DemoDataSeeder` (gated by `app.demo-data=true` / `DEMO_DATA`), `DemoDataSeederIT`, `docs/DEMO_SCRIPT.md`, and README run/env-var/Git-workflow/CI-CD sections; Live URLs and E4 demo chat messages to be filled in once E4/E6/E7 merge.

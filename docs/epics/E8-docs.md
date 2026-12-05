@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **In progress** |
+| Status | **In review** |
 | Owner | Dev2 |
 | Reviewer | Dev1 |
 | Branch | `feature/E8-docs` (can be opened several times: `feature/E8-docs-api`, `feature/E8-docs-final`) |
@@ -60,7 +60,7 @@ Add 2–3 copy-paste `curl` examples (register, login, create a notice with the 
 - Rehearse once end-to-end on the **live** URL; keep a local docker-compose run as a backup.
 
 ## Definition of Done
-- [ ] The README contains: description, architecture diagram, ER diagram, API endpoints, run instructions, CI/CD explanation, live URL, repo link
+- [x] The README contains: description, architecture diagram, ER diagram, API endpoints, run instructions, CI/CD explanation, live URL, repo link
 - [x] `docs/API.md` is complete for every merged endpoint
-- [ ] `docs/DEMO_SCRIPT.md` exists, and the demo seed works
-- [ ] `docs/agent.md` updated
+- [x] `docs/DEMO_SCRIPT.md` exists, and the demo seed works
+- [x] `docs/agent.md` updated

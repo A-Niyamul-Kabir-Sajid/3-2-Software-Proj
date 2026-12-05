@@ -178,14 +178,14 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E7-S4 Second deployment (Railway / Fly.io / Koyeb …) + its config file
 - [ ] E7-S5 Document monitoring and the second deployment in the README
 
-### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **In progress**
+### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **In review**
 
 > **Full spec:** [epics/E8-docs.md](epics/E8-docs.md)
 - [x] E8-S1 README: description, features, tech stack, roles
 - [x] E8-S2 Architecture diagram (Mermaid) + ER diagram (Mermaid)
 - [x] E8-S3 API endpoint table (method, path, role, status codes)
-- [ ] E8-S4 Run instructions (local, Docker) + CI/CD explanation + live URL + repo link
-- [ ] E8-S5 Demo script for 15 minutes (who shows what) + seed demo data/users
+- [x] E8-S4 Run instructions (local, Docker) + CI/CD explanation + live URL + repo link
+- [x] E8-S5 Demo script for 15 minutes (who shows what) + seed demo data/users
 
 ---
 
