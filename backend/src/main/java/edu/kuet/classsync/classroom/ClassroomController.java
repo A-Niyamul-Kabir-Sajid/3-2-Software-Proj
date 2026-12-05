@@ -13,6 +13,7 @@ public class ClassroomController {
     record Create(@NotBlank @Size(max=100) String name, @NotNull RoleName role) {}
     record Join(@NotBlank String key) {}
     record SectionName(@NotBlank @Size(max=100) String name) {}
+    record LeaveRequest(@Email String successorEmail) {}
     @GetMapping("/{roomId}")
     public ClassroomService.Workspace workspace(@PathVariable Long roomId) { return service.workspace(roomId); }
     @PostMapping("/{roomId}/sections")
@@ -47,4 +48,10 @@ public class ClassroomController {
     @PostMapping("/{roomId}/representatives")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void appoint(@PathVariable Long roomId, @Valid @RequestBody Appoint input) { service.appoint(roomId, input.email()); }
+    @PostMapping("/{roomId}/leave")
+    public ClassroomService.LeaveResult leave(
+            @PathVariable Long roomId,
+            @Valid @RequestBody(required = false) LeaveRequest input) {
+        return service.leave(roomId, input == null ? null : input.successorEmail());
+    }
 }

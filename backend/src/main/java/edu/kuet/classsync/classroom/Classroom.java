@@ -28,4 +28,5 @@ public class Classroom extends BaseEntity {
     }
 
     public String getName() { return name; }
+    String getLegacyMarker() { return legacyMarker; }
 }

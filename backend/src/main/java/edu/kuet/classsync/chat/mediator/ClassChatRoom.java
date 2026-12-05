@@ -7,6 +7,7 @@ import edu.kuet.classsync.chat.mapper.ChatMapper;
 import edu.kuet.classsync.chat.repository.ChatMessageRepository;
 import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.classroom.ClassroomMember;
+import edu.kuet.classsync.classroom.ClassroomMemberLeftEvent;
 import edu.kuet.classsync.classroom.ClassroomMemberRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
@@ -25,6 +26,8 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import org.springframework.web.socket.messaging.SessionSubscribeEvent;
 import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
@@ -223,6 +226,14 @@ public class ClassChatRoom implements ChatMediator {
             for (Long roomId : Set.copyOf(subs.values())) {
                 leaveRoom(roomId, user, sessionId);
             }
+        }
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onMemberLeft(ClassroomMemberLeftEvent event) {
+        Map<Long, Presence> map = roomPresence.get(event.roomId());
+        if (map != null && map.remove(event.userId()) != null) {
+            broadcastRoomPresence(event.roomId());
         }
     }
 

@@ -40,15 +40,20 @@ td b{display:block;font-weight:600}td span{color:var(--mut)}td[contenteditable=t
 .msg.me{align-self:flex-end;background:var(--g);border:0}.msg.me small{color:#ffe}
 .msg.ai{border-color:#ff8a1f}
 .row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;align-items:center}
-input,textarea,select.in{flex:1;min-width:0;width:100%;max-width:100%;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:14px;padding:11px 16px;font:inherit;font-size:.88rem}
+input,textarea,select,select.in{flex:1;min-width:0;width:100%;max-width:100%;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:14px;padding:11px 16px;font:inherit;font-size:.88rem}
+select option{background:#1e0b09;color:var(--txt)}
+code{background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:.82rem;color:var(--txt)}
+dialog{margin:auto;background:#1a0907;color:var(--txt);border:1px solid var(--line);border-radius:var(--r);padding:24px;max-width:540px;width:90%}
+dialog::backdrop{background:rgba(0,0,0,.65)}
 .confirm{margin-top:8px;padding:10px;border:1px dashed #ff8a1f;border-radius:12px;font-size:.82rem}
 .confirm .row{margin-top:8px}
 .comment{font-size:.78rem;color:var(--mut);margin-top:6px;border-left:2px solid #ff8a1f;padding-left:8px}
 .comment.priv{border-color:#ffd24d}.comment.priv::before{content:"🔒 Teacher only · "}
+.comment.priv-room{border-color:#ffd24d}
 .hero-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:18px 0}
-.hide{display:none!important}
+.hide,[hidden]{display:none!important}
 @media(max-width:700px){.msg{max-width:90%}.top{padding:10px 14px}}
-.auth{display:grid;gap:12px;max-width:420px}.auth select{flex:1;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:14px;padding:11px 16px;font:inherit}
+.auth{display:grid;gap:16px;width:100%;max-width:640px;padding:clamp(18px,4vw,32px)}.auth select{flex:1;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:14px;padding:14px 18px;font:inherit;font-size:1rem}
 .auth select option{color:#000}.err{color:#ffb020;font-size:.82rem;min-height:1em}
 .row-wrap{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .stack{display:grid;gap:12px}
@@ -89,9 +94,14 @@ input[type=file]::file-selector-button{background:var(--card);border:1px solid v
 @media(max-width:520px){.assistant-diff-grid{grid-template-columns:1fr}}
 .grid>.card{min-width:0}
 /* centered auth screen */
-.auth-wrap{max-width:440px;margin:0 auto;text-align:center;min-height:calc(100vh - 230px);
+.auth-wrap{max-width:640px;width:100%;margin:0 auto;text-align:center;min-height:calc(100vh - 230px);
 display:flex;flex-direction:column;justify-content:center}
-.auth-wrap h1{font-size:clamp(2rem,6vw,3rem)}
-.auth-wrap .sub{margin:0 auto 22px}
+.auth-wrap h1{font-size:clamp(2.2rem,6vw,3.4rem)}
+.auth-wrap .sub{margin:0 auto 24px}
 .auth-wrap .auth{margin:0 auto;text-align:left}
+.auth label{display:grid;gap:6px;font-weight:500}
+.auth input,.auth select{width:100%;min-width:0;padding:16px 18px;font-size:1.05rem}
+.auth .err:empty{display:none}
+.auth .btn{padding:13px 22px;font-size:.96rem}
 .toast{position:fixed;right:20px;bottom:20px;z-index:50;max-width:340px;padding:12px 16px;border-radius:14px;background:var(--card);border:1px solid #ff8a1f;color:var(--txt);box-shadow:0 12px 28px rgba(0,0,0,.4)}
+section,h2,article{scroll-margin-top:84px}

@@ -19,10 +19,12 @@ All seeded accounts share the demo password **`DemoPass123!`**:
 | Role | Email | Display Name | Purpose in Demo |
 |---|---|---|---|
 | `ADMIN` | `admin@classsync.demo` | Demo Admin | Manage user roles & enable/disable accounts |
-| `CR` | `cr@classsync.demo` | Rafi (CR) | Routine slot edit/undo, pinned notice, forms, AI routine command confirm |
-| `TEACHER` | `teacher@classsync.demo` | Dr. Rahman | Upload file attachment, publish draft assignment, reply to `TEACHER_ONLY` question |
-| `STUDENT` | `student1@classsync.demo` | Nadia Student | Already completed 1 assignment; asks private `TEACHER_ONLY` question |
-| `STUDENT` | `student2@classsync.demo` | Tariq Student | Sees pending/completed split, marks assignment complete, cannot see `student1`'s `TEACHER_ONLY` comment |
+| `CR` | `cr@classsync.demo` | Rafsun Riasat | KUET CSE 3-2 routine (`SEC - A` & `SEC - B`), notices, forms, AI actions, CR leave handover |
+| `TEACHER` | `teacher@classsync.demo` | Waliul Sir | AI & AI Lab (`CSE 3209`, `CSE 3210`) coursework, discussions, Drive attachments |
+| `TEACHER` | `nabil.teacher@classsync.demo` | Nabil Faiyaz Sadi Sir | Software Engineering & PM (`CSE 3219`) coursework & private threads |
+| `TEACHER` | `shawon.teacher@classsync.demo` | Md. Nazirul Hasan Shawon Sir | Software Engineering Lab (`CSE 3220`) coursework & discussions |
+| `STUDENT` | `student1@classsync.demo` | Nadia Student | Approved in `SEC - A`, completed 1 assignment, posts private & public questions |
+| `STUDENT` | `student2@classsync.demo` | Tariq Student | Pending join request in `KUET CSE 3-2` for CR approval demo |
 
 ---
 

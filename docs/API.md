@@ -259,3 +259,10 @@ WebSocket / STOMP (`/ws`, SockJS):
 - `CONNECT`: validates `Authorization: Bearer <token>` in `StompAuthChannelInterceptor`.
 - `SUBSCRIBE` / `SEND`: requires approved classroom membership on `/topic/classrooms/{roomId}/chat`, `/topic/classrooms/{roomId}/presence`, `/topic/classrooms/{roomId}/notifications`, and `/app/classrooms/{roomId}/chat.send` (all sections share one classroom room).
 - Live notifications: persisted in `classroom_notifications` inside business transactions and dispatched `AFTER_COMMIT` to `/topic/classrooms/{roomId}/notifications` (room/section items) or exclusively to `/user/{email}/queue/notifications` (`/user/queue/notifications`) for E13 `PRIVATE` / `TEACHER_ONLY` comment notifications.
+
+## Classroom Leave Policy
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/classrooms/{roomId}/leave | classroom member (pending or approved) | optional `{successorEmail?}` (required if caller is the only CR or `teacherCreator` while other approved members remain) | 200 `LeaveResult` (`{roomId, roomName, previousRole, withdrawnRequest, driveHandoverRequired, successorEmail, message}`) | 400 (invalid successor), 401, 403 (not a member), 404, 409 (sole CR / manager must appoint successor while others remain) |
+
+Notes: Pending students withdraw their join request; approved students and teachers leave immediately (preserving authored coursework/chats); departing CR/teacher-creator sole managers must provide an approved student `successorEmail` unless no other approved members remain; if a departing CR owns the classroom's Google Drive connection (`CONNECTED`/`EXPIRED`), Drive transitions to `HANDOVER_REQUIRED` with stored tokens cleared (`folderId` preserved) and active WebSocket room presence is evicted `AFTER_COMMIT`.

@@ -175,7 +175,7 @@
     const meId = String(Api.user()?.id || '');
     const isPrivate = node.visibility !== 'PUBLIC';
     const audienceLabel = isPrivate
-      ? `Private · Visible to: ${(node.recipients || []).map(r => esc(r.name)).join(', ')}`
+      ? `🔒 Private · Visible to: ${(node.recipients || []).map(r => esc(r.name)).join(', ')}`
       : 'Public to classroom';
     const replyBadge = node.visibleReplyCount > 0
       ? `<span class="tag">${node.visibleReplyCount} ${node.visibleReplyCount === 1 ? 'reply' : 'replies'}</span>`
@@ -187,7 +187,7 @@
         </div>`
       : '';
     return `<div style="margin-top:8px">
-      <div class="comment ${isPrivate ? 'priv' : ''}">
+      <div class="comment ${isPrivate ? 'priv-room' : ''}">
         <div class="row-wrap" style="justify-content:space-between;align-items:center">
           <span><b>${esc(node.author ? node.author.name : 'Member')}</b> <span class="tag">${esc(node.author ? node.author.role : '')}</span></span>
           <span class="sub">${audienceLabel} ${replyBadge}</span>
@@ -494,7 +494,7 @@
           </form>
           <form class="card" id="roomSlotForm">
             <h3>${editingSlot ? 'Edit recurring slot' : 'Add recurring slot'}</h3>
-            <select name="day" aria-label="Day">${DAYS.map(d => `<option value="${d}" ${editingSlot && editingSlot.day === d ? 'selected' : ''}>${DAY_SHORT[d]}</option>`).join('')}</select>
+            <select name="day" aria-label="Day">${DAY_ORDER.map(d => `<option value="${d}" ${editingSlot && editingSlot.day === d ? 'selected' : ''}>${DAY_SHORT[d]}</option>`).join('')}</select>
             <div class="row-wrap" style="margin-top:6px">
               <input name="startTime" type="time" required value="${editingSlot ? esc(editingSlot.start) : '09:00'}">
               <input name="endTime" type="time" required value="${editingSlot ? esc(editingSlot.end) : '10:00'}">
@@ -534,7 +534,7 @@
               <option value="DAY">One day</option>
               <option value="SLOTS">Selected slots</option>
             </select></label>
-            <label>Day <select name="day">${DAYS.map(d => `<option value="${d}">${DAY_SHORT[d]}</option>`).join('')}</select></label>
+            <label>Day <select name="day">${DAY_ORDER.map(d => `<option value="${d}">${DAY_SHORT[d]}</option>`).join('')}</select></label>
           </div>
           <div class="row-wrap" style="margin-top:8px">${(routine && (routine.days || []).flatMap(d => d.slots || []) || []).map(s =>
             `<label style="font-size:.85rem"><input type="checkbox" name="slotIds" value="${s.id}"> ${esc(DAY_SHORT[s.day] || s.day)} ${esc(s.start)} ${esc(s.subject.code)}</label>`).join('')}</div>
@@ -892,19 +892,52 @@
       if (workspace) {
         const { room, sections, selectedSection } = workspace;
         const options = sections.map(s => `<option value="${s.id}" ${s.id === selectedSection ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-        return `<button class="btn ghost" id="switchRoom">Switch classroom</button>
-          <h1>${esc(room.name)}</h1><p>${esc(room.role)}</p>
-          <h2>Classroom notices</h2>
-          <form id="searchRoomNotices"><input aria-label="Search notices" name="q" value="${esc(workspace.query || '')}"><button>Search</button></form>
-          ${(workspace.notices || []).map(n => `<article class="card"><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></article>`).join('') || '<p>No notices found.</p>'}
-          ${['CR', 'TEACHER'].includes(room.role) ? '<form id="publishRoomNotice"><input name="title" aria-label="Notice title" required maxlength="150"><textarea name="body" aria-label="Notice text" maxlength="5000"></textarea><button>Publish notice</button></form>' : ''}
-          ${state.error ? `<p role="alert">${esc(state.error)}</p>` : ''}
-          <form id="selectSection"><label>My section <select name="section" required><option value="">Choose a section</option>${options}</select></label>
-          <button class="btn">Save section</button></form>
-          ${room.role === 'CR' || room.teacherCreator ? '<form id="addSection"><input name="name" placeholder="New section name" aria-label="New section name" maxlength="100" required><button class="btn">Add section</button></form>' : ''}
-          ${room.role === 'CR' ? `<h2>Invitations</h2><p>Student key: <code>${esc(room.studentKey)}</code></p><button id="rotateKey">Replace student key</button>
-            <button id="issueInvite">Create teacher link (24 hours)</button><button id="revokeInvite">Revoke teacher link</button>
-            ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}
+        return `<div class="row-wrap" style="justify-content:space-between;align-items:center;margin-bottom:14px">
+            <div class="row-wrap" style="align-items:center">
+              <button class="btn ghost sm" type="button" id="switchRoom">← Switch classroom</button>
+              <span class="tag on" style="margin:0">${esc(room.role)}</span>
+            </div>
+            <button class="btn sm danger" type="button" id="leaveCurrentRoom">Leave classroom</button>
+          </div>
+          <h1>${esc(room.name)}</h1>
+          ${state.error ? `<p class="err" role="alert">${esc(state.error)}</p>` : ''}
+          ${state.statusMsg ? `<p class="ok-msg" role="status">${esc(state.statusMsg)}</p>` : ''}
+          <div class="grid" style="margin-top:16px">
+            <div class="card">
+              <h2>Classroom notices</h2>
+              <form id="searchRoomNotices" class="row"><input aria-label="Search notices" name="q" placeholder="Search notices…" value="${esc(workspace.query || '')}"><button class="btn sm ghost" type="submit">Search</button></form>
+              <div class="stack" style="margin-top:12px">
+                ${(workspace.notices || []).map(n => `<article style="padding:10px 0;border-bottom:1px solid var(--line)"><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></article>`).join('') || '<p class="sub" style="margin:0">No notices found.</p>'}
+              </div>
+              ${['CR', 'TEACHER'].includes(room.role) ? `<form id="publishRoomNotice" class="stack" style="margin-top:14px">
+                <h3>Post notice</h3>
+                <input name="title" placeholder="Notice title" aria-label="Notice title" required maxlength="150">
+                <textarea name="body" placeholder="Notice text" aria-label="Notice text" rows="2" maxlength="5000"></textarea>
+                <button class="btn sm" type="submit">Publish notice</button>
+              </form>` : ''}
+            </div>
+            <div class="card stack">
+              <h2>Sections &amp; access</h2>
+              <form id="selectSection" class="stack">
+                <label>My section <select name="section" required style="margin-top:6px"><option value="">Choose a section</option>${options}</select></label>
+                <button class="btn sm" type="submit">Save section</button>
+              </form>
+              ${room.role === 'CR' || room.teacherCreator ? `<form id="addSection" class="row">
+                <input name="name" placeholder="New section name" aria-label="New section name" maxlength="100" required>
+                <button class="btn sm" type="submit">Add section</button>
+              </form>` : ''}
+              ${room.role === 'CR' ? `<div class="stack" style="padding-top:10px;border-top:1px solid var(--line)">
+                <h3 style="margin:0">Invitations</h3>
+                <p>Student key: <code>${esc(room.studentKey)}</code></p>
+                <div class="row-wrap">
+                  <button class="btn sm ghost" type="button" id="rotateKey">Replace student key</button>
+                  <button class="btn sm" type="button" id="issueInvite">Create teacher link (24 hours)</button>
+                  <button class="btn sm danger" type="button" id="revokeInvite">Revoke teacher link</button>
+                </div>
+                ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}" style="margin-top:6px"></label>` : ''}
+              </div>` : ''}
+            </div>
+          </div>
           ${renderWorkspaceE12(workspace)}
           ${renderWorkspaceRoutine(workspace)}
           ${renderWorkspaceChat(workspace)}
@@ -912,23 +945,59 @@
           ${renderWorkspaceDriveStorage(workspace)}`;
       }
       const rooms = (state.classrooms || []).map(room => {
-        const requests = (room.requests || []).map(u => `<p>${esc(u.name)} (${esc(u.email)})
-          <button class="btn sm" data-approve="${u.id}" data-room="${room.id}">Accept</button></p>`).join('');
-        return `<article class="card"><h2>${esc(room.name)}</h2>
-          <p>${room.approved ? esc(room.role) : 'Waiting for CR approval'}</p>
-          ${room.approved ? `<button class="btn" data-open-room="${room.id}">Open classroom</button>` : ''}
-          ${room.studentKey ? `<p>Student join key: <code>${esc(room.studentKey)}</code></p>
-            <form data-appoint="${room.id}"><input name="email" type="email" aria-label="Member email" placeholder="Member email" required>
-            <button class="btn">Appoint CR</button></form>` : ''}
-          ${room.role === 'CR' ? `<h3>Join requests</h3>${requests || 'No pending requests'}` : ''}</article>`;
+        const requests = (room.requests || []).map(u => `<div class="row-wrap" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">
+          <span style="font-size:.86rem">${esc(u.name)} <span style="color:var(--mut)">(${esc(u.email)})</span></span>
+          <button class="btn sm" type="button" data-approve="${u.id}" data-room="${room.id}">Accept</button>
+        </div>`).join('');
+        return `<article class="card stack">
+          <div class="notice-head">
+            <h2 style="margin:0">${esc(room.name)}</h2>
+            <span class="tag ${room.approved ? 'on' : ''}" style="margin:0">${room.approved ? esc(room.role) : 'Waiting for CR approval'}</span>
+          </div>
+          <div class="row-wrap" style="margin-top:0">
+            ${room.approved ? `<button class="btn sm" type="button" data-open-room="${room.id}">Open classroom</button>` : ''}
+            <button class="btn sm ${room.approved ? 'danger' : 'ghost'}" type="button"
+              data-leave-room="${room.id}" data-leave-name="${esc(room.name)}"
+              data-leave-role="${esc(room.role)}" data-leave-tc="${room.teacherCreator ? '1' : '0'}"
+              data-leave-pending="${room.approved ? '0' : '1'}">${room.approved ? 'Leave classroom' : 'Withdraw request'}</button>
+          </div>
+          ${room.studentKey ? `<p style="margin:0">Student join key: <code>${esc(room.studentKey)}</code></p>
+            <form data-appoint="${room.id}" class="row" style="margin-top:0">
+              <input name="email" type="email" aria-label="Member email" placeholder="Member email" required>
+              <button class="btn sm ghost" type="submit">Appoint CR</button>
+            </form>` : ''}
+          ${room.role === 'CR' ? `<div style="padding-top:8px;border-top:1px solid var(--line)">
+            <h3 style="margin-bottom:4px">Join requests</h3>
+            ${requests || '<p style="margin:0">No pending requests</p>'}
+          </div>` : ''}
+        </article>`;
       }).join('');
-      return `<h1>My classrooms</h1>${state.error ? `<p role="alert">${esc(state.error)}</p>` : ''}
-        ${new URL(location.href).searchParams.has('teacherInvite') ? '<button class="btn" id="acceptTeacher">Accept teacher invitation</button>' : ''}
-        <form class="card" id="createRoom"><h2>Create classroom</h2><input name="name" aria-label="Classroom name" placeholder="Classroom name" maxlength="100" required>
-        <select name="role" aria-label="Creator role"><option value="CR">As CR</option><option value="TEACHER">As teacher</option></select>
-        <button class="btn">Create</button></form>
-        <form class="card" id="joinRoom"><h2>Join as student</h2><input name="key" aria-label="Classroom key" placeholder="Classroom key" required>
-        <button class="btn">Request to join</button></form><button class="btn ghost" id="refreshRooms">Refresh memberships</button>${rooms}`;
+      return `<h1>My classrooms</h1>
+        ${state.error ? `<p class="err" role="alert">${esc(state.error)}</p>` : ''}
+        ${state.statusMsg ? `<p class="ok-msg" role="status">${esc(state.statusMsg)}</p>` : ''}
+        ${new URL(location.href).searchParams.has('teacherInvite') ? '<p><button class="btn" type="button" id="acceptTeacher">Accept teacher invitation</button></p>' : ''}
+        <div class="grid" style="margin-top:16px">
+          <form class="card stack" id="createRoom">
+            <h2 style="margin:0">Create classroom</h2>
+            <input name="name" aria-label="Classroom name" placeholder="Classroom name (e.g. KUET CSE 3-2)" maxlength="100" required>
+            <div class="row" style="margin-top:0">
+              <select class="in" name="role" aria-label="Creator role"><option value="CR">As CR</option><option value="TEACHER">As teacher</option></select>
+              <button class="btn sm" type="submit">Create</button>
+            </div>
+          </form>
+          <form class="card stack" id="joinRoom">
+            <h2 style="margin:0">Join as student</h2>
+            <input name="key" aria-label="Classroom key" placeholder="Paste classroom join key" required>
+            <div><button class="btn sm" type="submit">Request to join</button></div>
+          </form>
+        </div>
+        <div class="row-wrap" style="justify-content:space-between;align-items:center;margin-top:24px">
+          <h2 style="margin:0">Your classrooms (${(state.classrooms || []).length})</h2>
+          <button class="btn ghost sm" type="button" id="refreshRooms">Refresh memberships</button>
+        </div>
+        <div class="grid" style="margin-top:12px">
+          ${rooms || '<p class="card sub">No classroom memberships yet. Create a classroom or request to join one with a student key.</p>'}
+        </div>`;
     },
     auth() {
       const reg = state.authMode === 'register';
@@ -936,8 +1005,8 @@
       <p class="sub">${reg ? 'Students and CRs can register here. Teachers are added by the admin.' : 'Log in to see your routine, notices and assignments.'}</p>
       <form id="authForm" class="card auth" novalidate>
         ${reg ? '<input name="name" placeholder="Full name" autocomplete="name" required maxlength="100">' : ''}
-        <input name="email" type="email" placeholder="Email" autocomplete="email" required>
-        <input name="password" type="password" placeholder="Password${reg ? ' (8+ chars, letters and digits)' : ''}" autocomplete="${reg ? 'new-password' : 'current-password'}" required>
+        <label>Email<input name="email" type="email" autocomplete="email" required></label>
+        <label>Password${reg ? ' (8+ chars, letters and digits)' : ''}<input name="password" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" required></label>
         ${reg ? '<select name="role" aria-label="Role"><option value="STUDENT">Student</option><option value="CR">CR</option></select>' : ''}
         <p class="err" id="authErr" role="alert"></p>
         <button class="btn" type="submit">${reg ? 'Register' : 'Log in'}</button>
@@ -1298,8 +1367,8 @@
         panel.innerHTML = '<h2>Your routine changes</h2>' + ([...groups.values()].map(group => {
           const c = group[0];
           return `<article>${group.map(row => `<p>Slot #${row.slotId}: ${esc(describe(row.before))} → ${esc(describe(row.after))}</p>`).join('')}
-          ${c.state === 'SUPERSEDED' ? 'Replaced by a new edit' : `<button data-change="${c.id}">${c.state === 'UNDONE' ? 'Redo' : 'Undo'}</button>`}</article>`
-        }).join('') || '<p>No changes yet.</p>') + '<form method="dialog"><button>Close</button></form>';
+          ${c.state === 'SUPERSEDED' ? 'Replaced by a new edit' : `<button class="btn sm" type="button" data-change="${c.id}">${c.state === 'UNDONE' ? 'Redo' : 'Undo'}</button>`}</article>`
+        }).join('') || '<p>No changes yet.</p>') + '<form method="dialog"><button class="btn sm ghost">Close</button></form>';
         document.body.append(panel);
         panel.onclose = () => panel.remove();
         panel.querySelectorAll('[data-change]').forEach(button => {
@@ -1877,6 +1946,13 @@
           if (window.ChatSocket) window.ChatSocket.closeRoom();
           state.workspace = null; state.invitation = null; loadPage(v);
         };
+        if ($('#leaveCurrentRoom')) $('#leaveCurrentRoom').onclick = () => openLeaveDialog({
+          roomId: workspace.room.id,
+          roomName: workspace.room.name,
+          role: workspace.room.role,
+          teacherCreator: Boolean(workspace.room.teacherCreator),
+          pending: false
+        });
         $('#selectSection').onsubmit = e => {
           e.preventDefault();
           workspace.routineSectionId = Number(e.target.section.value) || null;
@@ -2296,8 +2372,8 @@
             panel.innerHTML = '<h2>Section routine history</h2>' + ([...groups.values()].map(group => {
               const c = group[0];
               return `<article>${group.map(row => `<p>${esc(row.summary || ('Slot #' + row.slotId))}</p>`).join('')}
-                ${c.state === 'SUPERSEDED' ? 'Superseded' : `<button data-sec-chg="${c.id}">${c.state === 'UNDONE' ? 'Redo' : 'Undo'}</button>`}</article>`;
-            }).join('') || '<p>No changes yet.</p>') + '<form method="dialog"><button>Close</button></form>';
+                ${c.state === 'SUPERSEDED' ? 'Superseded' : `<button class="btn sm" type="button" data-sec-chg="${c.id}">${c.state === 'UNDONE' ? 'Redo' : 'Undo'}</button>`}</article>`;
+            }).join('') || '<p>No changes yet.</p>') + '<form method="dialog"><button class="btn sm ghost">Close</button></form>';
             document.body.append(panel);
             panel.onclose = () => panel.remove();
             panel.querySelectorAll('[data-sec-chg]').forEach(btn => {
@@ -2515,22 +2591,86 @@
         history.replaceState(null, '', url);
         await loadPage(v);
       });
-      const submit = async (path, body) => {
+      const submit = async (path, body, okMsg = '') => {
+        state.error = '';
+        state.statusMsg = '';
         try {
           await Api.post(path, body, { queueable: false });
+          if (okMsg) state.statusMsg = okMsg;
           if (currentPage() === v) await loadPage(v);
         } catch (ex) { state.error = fmtErr(ex); if (currentPage() === v) draw(v); }
       };
-      $('#refreshRooms').onclick = () => loadPage(v);
-      $('#createRoom').onsubmit = e => { e.preventDefault(); submit('/classrooms', Object.fromEntries(new FormData(e.target))); };
-      $('#joinRoom').onsubmit = e => { e.preventDefault(); submit('/classrooms/join', Object.fromEntries(new FormData(e.target))); };
+      $('#refreshRooms').onclick = () => { state.error = ''; state.statusMsg = ''; loadPage(v); };
+      $('#createRoom').onsubmit = e => { e.preventDefault(); submit('/classrooms', Object.fromEntries(new FormData(e.target)), 'Classroom created.'); };
+      $('#joinRoom').onsubmit = e => { e.preventDefault(); submit('/classrooms/join', Object.fromEntries(new FormData(e.target)), 'Join request sent to the CR.'); };
       document.querySelectorAll('[data-approve]').forEach(btn => {
-        btn.onclick = () => submit(`/classrooms/${btn.dataset.room}/requests/${btn.dataset.approve}/approve`);
+        btn.onclick = () => submit(`/classrooms/${btn.dataset.room}/requests/${btn.dataset.approve}/approve`, undefined, 'Student membership approved.');
       });
       document.querySelectorAll('[data-appoint]').forEach(form => {
-        form.onsubmit = e => { e.preventDefault(); submit(`/classrooms/${form.dataset.appoint}/representatives`, Object.fromEntries(new FormData(form))); };
+        form.onsubmit = e => { e.preventDefault(); submit(`/classrooms/${form.dataset.appoint}/representatives`, Object.fromEntries(new FormData(form)), 'CR role granted.'); };
+      });
+      document.querySelectorAll('[data-leave-room]').forEach(btn => {
+        btn.onclick = () => openLeaveDialog({
+          roomId: btn.dataset.leaveRoom,
+          roomName: btn.dataset.leaveName,
+          role: btn.dataset.leaveRole,
+          teacherCreator: btn.dataset.leaveTc === '1',
+          pending: btn.dataset.leavePending === '1'
+        });
       });
     }
+    const openLeaveDialog = ({ roomId, roomName, role, teacherCreator, pending }) => {
+      const needsHandoverOption = !pending && (role === 'CR' || teacherCreator);
+      const policyText = pending
+        ? `Withdraw your pending join request for ${roomName}. You can request again later with the student join key.`
+        : role === 'CR'
+          ? `Leaving ${roomName} immediately revokes your classroom access. If you are the only CR and other members remain, appoint a successor CR below. If you own Google Drive storage, Drive will switch to CR handover required.`
+          : role === 'TEACHER'
+            ? `Leaving ${roomName} revokes your classroom access while preserving your published assignments, forms, and routine slots.${teacherCreator ? ' Because you created this classroom, appoint a CR if you are the sole manager.' : ''}`
+            : `Leaving ${roomName} removes your classroom membership immediately. Rejoining later requires a student join key and CR approval.`;
+      const panel = document.createElement('dialog');
+      panel.id = 'leaveRoomDialog';
+      panel.innerHTML = `<form method="dialog" class="stack" id="leaveRoomForm">
+        <h2 style="margin:0">${pending ? 'Withdraw join request' : 'Leave classroom'} — ${esc(roomName)}</h2>
+        <p style="margin:0">${esc(policyText)}</p>
+        ${needsHandoverOption ? `<label>Successor CR email (required if only CR)
+          <input name="successorEmail" type="email" placeholder="Approved student email to promote to CR" style="margin-top:6px">
+        </label>` : ''}
+        <p class="err" id="leaveRoomErr" role="alert" style="margin:0"></p>
+        <div class="row-wrap" style="justify-content:flex-end">
+          <button class="btn sm ghost" type="button" id="leaveRoomCancel">Cancel</button>
+          <button class="btn sm danger" type="submit" id="leaveRoomConfirm">${pending ? 'Withdraw request' : 'Confirm leave'}</button>
+        </div>
+      </form>`;
+      document.body.append(panel);
+      panel.onclose = () => panel.remove();
+      panel.querySelector('#leaveRoomCancel').onclick = () => panel.close();
+      const form = panel.querySelector('#leaveRoomForm');
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const errEl = panel.querySelector('#leaveRoomErr');
+        const btn = panel.querySelector('#leaveRoomConfirm');
+        errEl.textContent = '';
+        btn.disabled = true;
+        try {
+          const rawEmail = String(new FormData(form).get('successorEmail') || '').trim();
+          const body = rawEmail ? { successorEmail: rawEmail } : {};
+          const res = await Api.post(`/classrooms/${roomId}/leave`, body, { queueable: false });
+          panel.close();
+          if (window.ChatSocket) window.ChatSocket.closeRoom();
+          state.workspace = null;
+          state.invitation = null;
+          state.error = '';
+          state.statusMsg = (res && res.message) || `Left ${roomName}.`;
+          if (currentPage() === 'classrooms') await loadPage('classrooms');
+          else draw(currentPage());
+        } catch (ex) {
+          errEl.textContent = fmtErr(ex);
+          btn.disabled = false;
+        }
+      };
+      panel.showModal();
+    };
     const on = (sel, fn) => { const e = $(sel); if (e) e.addEventListener('click', fn); };
     if (v === 'routine') bindRoutine(on);
     if (v === 'notices') bindNotices(on);

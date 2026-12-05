@@ -39,4 +39,5 @@ public class ClassroomMember extends BaseEntity {
     public boolean isApproved() { return approved; }
 
     public ClassSection getSection() { return section; }
+    void setSection(ClassSection section) { this.section = section; }
 }

@@ -2,9 +2,13 @@ package edu.kuet.classsync.classroom;
 
 import edu.kuet.classsync.auth.CurrentUserProvider;
 import edu.kuet.classsync.common.exception.*;
+import edu.kuet.classsync.upload.drive.ClassroomDriveConnection;
+import edu.kuet.classsync.upload.drive.ClassroomDriveConnectionRepository;
+import edu.kuet.classsync.upload.drive.DriveConnectionStatus;
 import edu.kuet.classsync.user.entity.RoleName;
 import edu.kuet.classsync.user.entity.User;
 import edu.kuet.classsync.user.repository.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
@@ -17,18 +21,37 @@ public class ClassroomService {
     public record Section(Long id, String name) {}
     public record Workspace(Room room, List<Section> sections, Long selectedSection) {}
     public record Invitation(String token, java.time.Instant expiresAt) {}
+    public record LeaveResult(
+            Long roomId,
+            String roomName,
+            RoleName previousRole,
+            boolean withdrawnRequest,
+            boolean driveHandoverRequired,
+            String successorEmail,
+            String message) {}
     private final ClassSectionRepository sections;
     private final ClassroomRepository rooms;
     private final ClassroomMemberRepository members;
     private final CurrentUserProvider current;
     private final UserRepository users;
+    private final ClassroomDriveConnectionRepository driveConnections;
+    private final ApplicationEventPublisher events;
 
-    ClassroomService(ClassroomRepository rooms, ClassroomMemberRepository members, CurrentUserProvider current, UserRepository users, ClassSectionRepository sections) {
+    ClassroomService(
+            ClassroomRepository rooms,
+            ClassroomMemberRepository members,
+            CurrentUserProvider current,
+            UserRepository users,
+            ClassSectionRepository sections,
+            ClassroomDriveConnectionRepository driveConnections,
+            ApplicationEventPublisher events) {
         this.sections = sections;
         this.rooms = rooms;
         this.members = members;
         this.current = current;
         this.users = users;
+        this.driveConnections = driveConnections;
+        this.events = events;
     }
 
     private Room view(ClassroomMember m) {
@@ -179,14 +202,101 @@ public class ClassroomService {
         ClassroomMember actor = manager(roomId);
         boolean teacherCreator = view(actor).teacherCreator();
         if (!teacherCreator && actor.role != RoleName.CR) throw new ForbiddenOperationException("Classroom manager required");
-        User user = users.findByEmail(User.normalizeEmail(email)).orElseThrow(() -> new ResourceNotFoundException("Account", email));
-        ClassroomMember target = members.findByRoomIdAndUserId(roomId, user.getId()).orElse(null);
-        if (target == null && teacherCreator) {
-            members.save(new ClassroomMember(actor.room, user, RoleName.CR, true));
-            return;
+        promoteSuccessor(actor.room, actor, teacherCreator, email);
+    }
+
+    /**
+     * Removes the current user from a classroom (or withdraws a pending join request) while
+     * safeguarding sole-CR continuity and revoking Google Drive credentials if the departing CR
+     * owns the classroom Drive connection.
+     */
+    public LeaveResult leave(Long roomId, String successorEmail) {
+        Classroom room = rooms.findLockedById(roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Classroom", roomId));
+        User actor = current.get();
+        ClassroomMember member = members.findByRoomIdAndUserId(roomId, actor.getId())
+                .orElseThrow(() -> new ForbiddenOperationException("Classroom membership required"));
+
+        if (!member.approved) {
+            members.delete(member);
+            return new LeaveResult(
+                    room.getId(), room.name, member.role, true, false, null,
+                    "Withdrew join request for " + room.name + ".");
         }
-        if (target == null || !target.approved) throw new BadRequestException("Choose an approved classroom member");
-        if (target.role == RoleName.TEACHER) throw new BadRequestException("Choose a student to promote");
+
+        List<ClassroomMember> approvedMembers = members.findByRoomIdAndApprovedTrueOrderById(roomId);
+        long otherApproved = approvedMembers.stream()
+                .filter(m -> !m.user.getId().equals(actor.getId()))
+                .count();
+        long otherCrs = approvedMembers.stream()
+                .filter(m -> m.role == RoleName.CR && !m.user.getId().equals(actor.getId()))
+                .count();
+
+        boolean isTeacherCreator = view(member).teacherCreator();
+        boolean needsSuccessor = (member.role == RoleName.CR || isTeacherCreator)
+                && otherCrs == 0
+                && otherApproved > 0;
+        String normalizedSuccessor = null;
+
+        if (needsSuccessor) {
+            if (successorEmail == null || successorEmail.isBlank()) {
+                throw new ConflictException(member.role == RoleName.CR
+                        ? "You are the only CR. Appoint another CR (or provide a successor email) before leaving this classroom."
+                        : "Appoint a CR before leaving while other members remain in this classroom.");
+            }
+            normalizedSuccessor = promoteSuccessor(room, member, isTeacherCreator, successorEmail);
+        } else if (successorEmail != null && !successorEmail.isBlank()
+                && (member.role == RoleName.CR || isTeacherCreator)) {
+            normalizedSuccessor = promoteSuccessor(room, member, isTeacherCreator, successorEmail);
+        }
+
+        boolean driveHandoverRequired = false;
+        ClassroomDriveConnection conn = driveConnections.findByClassroomId(roomId).orElse(null);
+        if (conn != null
+                && conn.getOwnerUser().getId().equals(actor.getId())
+                && (conn.getStatus() == DriveConnectionStatus.CONNECTED
+                        || conn.getStatus() == DriveConnectionStatus.EXPIRED)) {
+            conn.setStatus(DriveConnectionStatus.HANDOVER_REQUIRED);
+            conn.setEncryptedRefreshToken(null);
+            conn.setLastError("Previous CR left the classroom. Another CR must complete Google Drive handover.");
+            driveHandoverRequired = true;
+        }
+
+        members.delete(member);
+        events.publishEvent(new ClassroomMemberLeftEvent(roomId, actor.getId()));
+
+        StringBuilder msg = new StringBuilder("Left ").append(room.name).append('.');
+        if (normalizedSuccessor != null) {
+            msg.append(" Promoted ").append(normalizedSuccessor).append(" to CR.");
+        }
+        if (driveHandoverRequired) {
+            msg.append(" Google Drive storage now requires CR handover.");
+        }
+        return new LeaveResult(
+                room.getId(), room.name, member.role, false, driveHandoverRequired,
+                normalizedSuccessor, msg.toString());
+    }
+
+    private String promoteSuccessor(
+            Classroom room, ClassroomMember actorMember, boolean isTeacherCreator, String email) {
+        String normalized = User.normalizeEmail(email);
+        User successor = users.findByEmail(normalized)
+                .orElseThrow(() -> new ResourceNotFoundException("Account", email));
+        if (successor.getId().equals(actorMember.user.getId())) {
+            throw new BadRequestException("Choose another member as successor CR");
+        }
+        ClassroomMember target = members.findByRoomIdAndUserId(room.getId(), successor.getId()).orElse(null);
+        if (target == null && isTeacherCreator) {
+            members.save(new ClassroomMember(room, successor, RoleName.CR, true));
+            return normalized;
+        }
+        if (target == null || !target.approved) {
+            throw new BadRequestException("Choose an approved classroom member");
+        }
+        if (target.role == RoleName.TEACHER) {
+            throw new BadRequestException("Choose a student to promote");
+        }
         target.role = RoleName.CR;
+        return normalized;
     }
 }

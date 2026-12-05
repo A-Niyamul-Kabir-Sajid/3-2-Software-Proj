@@ -29,8 +29,8 @@ ClassSync is a multi-classroom Progressive Web App built for the **CSE 3220 (Sof
 
 | Role | Developer | Roll | GitHub | Epics Owned | PR Review Role |
 |---|---|---|---|---|---|
-| **Dev1** | A. Niyamul Kabir Sajid | *TBD* | `@A-Niyamul-Kabir-Sajid` | E0, E1, E6 | Code owner; reviews and approves all team PRs |
-| **Dev2** | Ahmed Kaif | *TBD* | `@beyonder486` | E2, E3, E8, E11–E15 | Reviews Dev1's PRs |
+| **Dev1** | A. Niyamul Kabir Sajid | *TBD* | `@A-Niyamul-Kabir-Sajid` | E0, E1, E6, E14-E16 | Code owner; reviews and approves all team PRs |
+| **Dev2** | Ahmed Kaif | *TBD* | `@beyonder486` | E2, E3, E8, E11–E13 | Reviews Dev1's PRs |
 | **Dev3** | Md. Manjar Hossan | `2207029` | `@Manjar_2207029` | E4, E5, E7 | — |
 
 ---
