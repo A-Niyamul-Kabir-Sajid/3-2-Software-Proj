@@ -29,7 +29,9 @@ import edu.kuet.classsync.notice.repository.NoticeRepository;
 import edu.kuet.classsync.poll.ClassroomPollService;
 import edu.kuet.classsync.poll.PollResponse;
 import edu.kuet.classsync.subject.entity.Subject;
+import edu.kuet.classsync.upload.drive.ClassroomDriveDtos.DetachAttachmentResponse;
 import edu.kuet.classsync.upload.entity.Attachment;
+import edu.kuet.classsync.upload.entity.StorageType;
 import edu.kuet.classsync.upload.repository.AttachmentRepository;
 import edu.kuet.classsync.user.entity.RoleName;
 import edu.kuet.classsync.user.entity.User;
@@ -376,6 +378,10 @@ public class ClassroomCourseworkService {
         assignment.replaceSections(sections);
         assignment.replaceSubjects(subjects);
         Assignment saved = assignmentRepository.save(assignment);
+        if (attachment != null) {
+            attachment.assignParent("ASSIGNMENT", saved.getId());
+            attachmentRepository.save(attachment);
+        }
         return toAssignmentResponse(roomId, saved, false, 0, 0, List.of());
     }
 
@@ -388,6 +394,7 @@ public class ClassroomCourseworkService {
 
         Set<ClassSection> sections = tagSupport.resolveSections(roomId, request.sectionIds());
         Set<Subject> subjects = tagSupport.resolveSubjects(request.subjectIds());
+        Attachment oldAttachment = a.getAttachment();
         Attachment attachment = resolveRoomAttachment(roomId, request.attachmentId(), id, actor);
 
         a.setTitle(request.title().trim());
@@ -398,6 +405,14 @@ public class ClassroomCourseworkService {
         a.setSubject(subjects.isEmpty() ? null : subjects.iterator().next());
         a.replaceSections(sections);
         a.replaceSubjects(subjects);
+        if (oldAttachment != null && (attachment == null || !Objects.equals(oldAttachment.getId(), attachment.getId()))) {
+            oldAttachment.clearParent();
+            attachmentRepository.save(oldAttachment);
+        }
+        if (attachment != null) {
+            attachment.assignParent("ASSIGNMENT", id);
+            attachmentRepository.save(attachment);
+        }
 
         boolean completedByMe = submissionRepository.existsByAssignmentIdAndStudentId(id, actor.getUser().getId());
         long completedCount = submissionRepository.countByAssignmentId(id);
@@ -477,7 +492,64 @@ public class ClassroomCourseworkService {
         commentRepository.clearParentsByAssignmentId(id);
         commentRepository.deleteByAssignmentId(id);
         submissionRepository.deleteByAssignmentId(id);
+        if (a.getAttachment() != null) {
+            Attachment oldAtt = a.getAttachment();
+            oldAtt.clearParent();
+            attachmentRepository.save(oldAtt);
+        }
         assignmentRepository.delete(a);
+    }
+
+    @Transactional
+    public DetachAttachmentResponse detachAssignmentAttachment(Long roomId, Long id) {
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        Assignment a = findRoomAssignment(roomId, id);
+        ownership.requireCanModify(roomId, a.getAuthor(), actor, "assignment");
+        AssignmentStateFactory.of(a.getStatus()).edit(a);
+
+        Attachment att = a.getAttachment();
+        if (att == null) {
+            throw new BadRequestException("Assignment has no attachment to detach");
+        }
+        a.setAttachment(null);
+        att.clearParent();
+        assignmentRepository.saveAndFlush(a);
+        attachmentRepository.saveAndFlush(att);
+
+        String explanation = att.getStorageType() == StorageType.GOOGLE_DRIVE
+                ? "Detached attachment from the assignment in ClassSync. The underlying Google Drive file (ID "
+                        + att.getProviderFileId() + ") was NOT deleted; any direct Google Drive sharing remains managed in Google Drive."
+                : "Detached attachment from the assignment in ClassSync. The stored file remains available in classroom files.";
+        return new DetachAttachmentResponse(
+                a.getId(),
+                att.getId(),
+                att.getStorageType(),
+                att.getProviderFileId(),
+                att.getProviderFolderId(),
+                false,
+                explanation);
+    }
+
+    @Transactional
+    public ClassroomAssignmentResponse reattachAssignmentAttachment(Long roomId, Long id, Long attachmentId) {
+        ClassroomMember actor = classrooms.requireMember(roomId);
+        Assignment a = findRoomAssignment(roomId, id);
+        ownership.requireCanModify(roomId, a.getAuthor(), actor, "assignment");
+        AssignmentStateFactory.of(a.getStatus()).edit(a);
+
+        Attachment att = resolveRoomAttachment(roomId, attachmentId, id, actor);
+        a.setAttachment(att);
+        att.assignParent("ASSIGNMENT", a.getId());
+        assignmentRepository.saveAndFlush(a);
+        attachmentRepository.saveAndFlush(att);
+
+        boolean completedByMe = submissionRepository.existsByAssignmentIdAndStudentId(id, actor.getUser().getId());
+        long completedCount = submissionRepository.countByAssignmentId(id);
+        long visibleCommentCount = discussionService
+                .countVisibleCommentsByAssignment(roomId, List.of(id), actor.getUser().getId())
+                .getOrDefault(id, 0L);
+        return toAssignmentResponse(roomId, a, completedByMe, completedCount, visibleCommentCount,
+                referenceService.resolveForSource(roomId, FeedItemType.ASSIGNMENT, id, actor.getUser()));
     }
 
     @Transactional

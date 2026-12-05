@@ -37,9 +37,7 @@ public class AttachmentUploadHandler extends AbstractUploadHandler {
         validationChain.validateFileOnly(file);
         String storedName = store(file);
         String original = cleanOriginalName(file.getOriginalFilename());
-        String contentType = file.getContentType() != null && !file.getContentType().isBlank()
-                ? file.getContentType()
-                : "application/octet-stream";
+        String contentType = resolveContentType(file);
         Attachment saved = attachmentRepository.save(new Attachment(
                 classroom,
                 original,
@@ -50,6 +48,26 @@ public class AttachmentUploadHandler extends AbstractUploadHandler {
                 uploader));
         afterUpload(saved);
         return saved;
+    }
+
+    public void validateFileOnly(MultipartFile file) {
+        validationChain.validateFileOnly(file);
+    }
+
+    public String generateStoredName(MultipartFile file) {
+        String original = cleanOriginalName(file.getOriginalFilename());
+        String ext = extractExtension(original);
+        return UUID.randomUUID() + (ext.isEmpty() ? "" : "." + ext);
+    }
+
+    public String resolveCleanOriginalName(MultipartFile file) {
+        return cleanOriginalName(file.getOriginalFilename());
+    }
+
+    public String resolveContentType(MultipartFile file) {
+        return file.getContentType() != null && !file.getContentType().isBlank()
+                ? file.getContentType()
+                : "application/octet-stream";
     }
 
     @Override

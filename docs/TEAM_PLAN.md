@@ -237,6 +237,14 @@ Record implementation differences and acceptance evidence in the [multi-classroo
 - [x] CR routine cancel & reschedule (`SINGLE_OCCURRENCE` via `RoutineException` vs `RECURRING_TIMETABLE` via `SectionRoutineService` + E10 `RoutineHistory`) with 0/2+ match handling, overlap checks, and cross-section teacher conflict warnings.
 - [x] Version-bound confirmation (`previewHash` + target version snapshots returning `409` with `/repreview`), idempotent confirm retries, undo/redo, durable deduplicated `ClassroomNotification` records, and workspace assistant + notifications UI in `frontend/js/app.js`.
 - [x] Tests: 6 unit (`ClassroomIntentParserTest`) + 4 integration (`ClassroomAssistantControllerIT`).
+
+### E15 — Google Drive per classroom · **Dev2** · `feature/E15-google-drive-storage` · Status: **In review**
+
+- [x] Backend OAuth config + dummy `.env.example` vars (`GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REDIRECT_URI`, `GOOGLE_DRIVE_SCOPE=https://www.googleapis.com/auth/drive.file`, `DRIVE_TOKEN_ENCRYPTION_KEY`) and `V015__google_drive_classroom_storage.sql`.
+- [x] Per-classroom `ClassroomDriveConnection` (folder ID, CR owner, AES-256-GCM encrypted refresh token via `TokenEncryptor`, `DriveOAuthState`), `ClassroomDriveController`, and `ClassroomDriveService` supporting connect, folder create/select (future uploads only), reconnect, CR handover, and disconnect.
+- [x] `GoogleDriveFileStorage` (`FileStorage`) + `GoogleDriveClient` / `HttpGoogleDriveClient` wired into `UploadFacade` with existing `UploadValidationChain`, `Idempotency-Key` deduplication, bounded transient retries, `REQUIRES_NEW` expired-auth persistence, cross-room download denial, Google-side sharing boundary notice, and assignment attachment detach/undo (`ClassroomCourseworkService` + `ClassroomAuthorshipGuard`).
+- [x] **Settings → Storage → Google Drive** UI, file inventory, idempotent upload key, and detach/undo controls in `frontend/js/app.js` + `frontend/js/api.js`.
+- [x] Tests: 4 unit (`TokenEncryptorTest`) + 3 integration (`ClassroomDriveStorageIT`).
 1. **E0** (blocks everything) →
 2. **E1** (security and core, which blocks every API epic) →
 3. **E2, E3, E4** in parallel (E6-S1/S2 Docker can start in parallel) →

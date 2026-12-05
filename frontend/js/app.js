@@ -357,9 +357,14 @@
                 ${a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-room-pub-asg="${a.id}">Publish</button>` : ''}
                 ${a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-room-close-asg="${a.id}">Close</button>` : ''}
                 ${a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-arch-asg="${a.id}">Archive</button>` : ''}
+                ${a.attachment && a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-detach-asg="${a.id}">Detach attachment</button>` : ''}
                 <button class="btn sm ghost" type="button" data-room-subs="${a.id}">Submissions</button>
               </div>
             </div>`).join('') || '<p class="sub">None yet.</p>'}
+            ${workspace.detachNotice ? `<div class="card" style="margin-top:8px;padding:8px">
+              <p class="sub" style="margin:0">${esc(workspace.detachNotice.explanation)}</p>
+              <button class="btn sm ghost" type="button" style="margin-top:6px" data-room-reattach-asg="${workspace.detachNotice.assignmentId}" data-att-id="${workspace.detachNotice.attachmentId}">Undo detach</button>
+            </div>` : ''}
           </div>
           <div class="card">
             <h3>My forms (${teaching.forms.length}) &amp; polls (${teaching.polls.length})</h3>
@@ -632,6 +637,80 @@
     </section>`;
   }
 
+  function renderWorkspaceDriveStorage(workspace) {
+    const { room } = workspace;
+    const isCr = room.role === 'CR';
+    const drive = workspace.driveStatus || { status: 'DISCONNECTED', oauthConfigured: false, grantedScope: 'https://www.googleapis.com/auth/drive.file', sharingBoundaryNotice: '' };
+    const files = workspace.files || [];
+    const authFlow = workspace.driveAuthFlow;
+    const folders = workspace.driveFolders || [];
+
+    const folderSelector = isCr && drive.status === 'CONNECTED'
+      ? `<div class="row-wrap" style="margin-top:8px">
+          <button class="btn sm ghost" type="button" id="driveLoadFolders">Load Drive folders</button>
+          ${folders.length ? `<form id="driveSelectFolderForm" class="row-wrap">
+            <select name="folderId">${folders.map(f => `<option value="${esc(f.id)}" ${f.id === drive.folderId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+            <button class="btn sm" type="submit">Use selected folder</button>
+          </form>` : ''}
+          <form id="driveCreateFolderForm" class="row-wrap">
+            <input name="name" placeholder="New classroom folder name" maxlength="120" required>
+            <button class="btn sm" type="submit">Create folder</button>
+          </form>
+        </div>
+        <p class="sub" style="margin-top:4px">Changing the default folder affects future uploads only; existing classroom file references remain intact.</p>`
+      : '';
+
+    const crControls = isCr
+      ? `<div class="row-wrap" style="margin-top:8px">
+          ${drive.status === 'DISCONNECTED'
+            ? '<button class="btn sm" type="button" data-drive-auth="CONNECT">Connect Google Drive</button>'
+            : ''}
+          ${drive.status === 'EXPIRED' || drive.status === 'CONNECTED'
+            ? '<button class="btn sm ghost" type="button" data-drive-auth="RECONNECT">Reconnect Google Drive</button>'
+            : ''}
+          ${drive.status === 'HANDOVER_REQUIRED' || drive.status === 'CONNECTED'
+            ? '<button class="btn sm ghost" type="button" data-drive-auth="HANDOVER">CR handover</button>'
+            : ''}
+          ${drive.status !== 'DISCONNECTED'
+            ? '<button class="btn sm danger" type="button" id="driveDisconnectBtn">Disconnect</button>'
+            : ''}
+        </div>
+        ${authFlow ? `<div class="card" style="margin-top:8px;padding:10px">
+          <p><b>OAuth (${esc(authFlow.mode)}):</b> <a href="${esc(safeUrl(authFlow.authorizationUrl) || '#')}" target="_blank" rel="noopener noreferrer">Open Google consent</a> (scope: <code>${esc(authFlow.scope)}</code>)</p>
+          <form id="driveCallbackForm" class="row-wrap" style="margin-top:6px">
+            <input name="code" placeholder="Paste authorization code" required>
+            <input name="state" value="${esc(authFlow.state)}" readonly style="max-width:220px">
+            <button class="btn sm" type="submit">Complete Drive connection</button>
+          </form>
+        </div>` : ''}
+        ${folderSelector}`
+      : '';
+
+    const fileRows = files.map(f => `<article style="padding:8px 0;border-bottom:1px solid var(--line)">
+      <div class="row-wrap" style="justify-content:space-between;align-items:center">
+        <div>
+          <b>${esc(f.name)}</b> <span class="tag">${esc(f.storageType)}</span>
+          <span class="sub">by ${esc(f.uploadedByName)}${f.providerFolderId ? ' · Folder ' + esc(f.providerFolderId) : ''}${f.parentItemType ? ' · Linked to ' + esc(f.parentItemType) + ' #' + esc(f.parentItemId) : ''}</span>
+        </div>
+        <button class="btn sm ghost" type="button" data-dl-url="${esc(f.downloadUrl)}" data-dl-name="${esc(f.name)}">Download</button>
+      </div>
+    </article>`).join('');
+
+    return `<section class="card" style="margin-top:16px">
+      <h2>Settings · Storage · Google Drive</h2>
+      <p><b>Status:</b> <span class="tag">${esc(drive.status)}</span>
+        ${drive.ownerName ? ` · Owner: ${esc(drive.ownerName)}` : ''}
+        ${drive.connectedAccountEmail ? ` (${esc(drive.connectedAccountEmail)})` : ''}</p>
+      <p><b>Default folder:</b> ${drive.folderId ? `${esc(drive.folderName || 'Selected')} (<code>${esc(drive.folderId)}</code>)` : 'Not selected yet'}</p>
+      <p class="sub">Scope: <code>${esc(drive.grantedScope || 'https://www.googleapis.com/auth/drive.file')}</code></p>
+      ${drive.lastError ? `<p class="err">${esc(drive.lastError)}</p>` : ''}
+      ${drive.sharingBoundaryNotice ? `<p class="sub">${esc(drive.sharingBoundaryNotice)}</p>` : ''}
+      ${crControls}
+      <h3 style="margin-top:14px">Classroom files (${files.length})</h3>
+      ${fileRows || '<p class="sub">No files uploaded in this classroom yet.</p>'}
+    </section>`;
+  }
+
   function renderRoutineEditor() {
     const editing = state.editSlotId ? findSlotById(state.editSlotId) : null;
     const subjects = state.subjects || [];
@@ -797,7 +876,8 @@
             ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}
           ${renderWorkspaceE12(workspace)}
           ${renderWorkspaceRoutine(workspace)}
-          ${renderWorkspaceAssistantAndNotifications(workspace)}`;
+          ${renderWorkspaceAssistantAndNotifications(workspace)}
+          ${renderWorkspaceDriveStorage(workspace)}`;
       }
       const rooms = (state.classrooms || []).map(room => {
         const requests = (room.requests || []).map(u => `<p>${esc(u.name)} (${esc(u.email)})
@@ -1798,9 +1878,14 @@
           roomAction(async () => {
             let attachmentId = null;
             if (fileInput && fileInput.files && fileInput.files[0]) {
+              if (!workspace.pendingUploadKey) {
+                workspace.pendingUploadKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
+                  ? crypto.randomUUID()
+                  : String(Date.now());
+              }
               const up = new FormData();
               up.append('file', fileInput.files[0]);
-              const uploaded = await Api.upload(path + '/files', up);
+              const uploaded = await Api.upload(path + '/files', up, { headers: { 'Idempotency-Key': workspace.pendingUploadKey } });
               attachmentId = uploaded.id;
             }
             const body = {
@@ -1813,6 +1898,8 @@
               subjectIds: fd.getAll('subjectIds').map(Number)
             };
             await post(path + '/assignments', body);
+            workspace.pendingUploadKey = null;
+            workspace.files = await Api.get(path + '/files');
             await refreshE12();
           });
         };
@@ -1871,6 +1958,21 @@
         });
         document.querySelectorAll('[data-room-arch-asg]').forEach(btn => {
           btn.onclick = () => roomAction(async () => { await post(`${path}/assignments/${btn.dataset.roomArchAsg}/archive`); await refreshE12(); });
+        });
+        document.querySelectorAll('[data-room-detach-asg]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            workspace.detachNotice = await post(`${path}/assignments/${btn.dataset.roomDetachAsg}/attachment/detach`);
+            workspace.files = await Api.get(path + '/files');
+            await refreshE12();
+          });
+        });
+        document.querySelectorAll('[data-room-reattach-asg]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await post(`${path}/assignments/${btn.dataset.roomReattachAsg}/attachment/reattach/${btn.dataset.attId}`);
+            workspace.detachNotice = null;
+            workspace.files = await Api.get(path + '/files');
+            await refreshE12();
+          });
         });
         document.querySelectorAll('[data-room-arch-form]').forEach(btn => {
           btn.onclick = () => roomAction(async () => { await post(`${path}/forms/${btn.dataset.roomArchForm}/archive`); await refreshE12(); });
@@ -2183,6 +2285,52 @@
           }
         };
         if ($('#refreshRoomNotifications')) $('#refreshRoomNotifications').onclick = () => roomAction(refreshNotifications);
+        const refreshDrive = async () => {
+          const [dRes, fRes] = await Promise.all([
+            Api.get(path + '/storage/google-drive'),
+            Api.get(path + '/files')
+          ]);
+          workspace.driveStatus = dRes;
+          workspace.files = fRes || [];
+        };
+        document.querySelectorAll('[data-drive-auth]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            workspace.driveAuthFlow = await post(path + '/storage/google-drive/authorize', { mode: btn.dataset.driveAuth });
+          });
+        });
+        if ($('#driveCallbackForm')) $('#driveCallbackForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = Object.fromEntries(new FormData(e.target));
+          roomAction(async () => {
+            workspace.driveStatus = await post(path + '/storage/google-drive/callback', { code: fd.code, state: fd.state });
+            workspace.driveAuthFlow = null;
+            workspace.driveFolders = await Api.get(path + '/storage/google-drive/folders');
+          });
+        };
+        if ($('#driveLoadFolders')) $('#driveLoadFolders').onclick = () => roomAction(async () => {
+          workspace.driveFolders = await Api.get(path + '/storage/google-drive/folders');
+        });
+        if ($('#driveSelectFolderForm')) $('#driveSelectFolderForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = Object.fromEntries(new FormData(e.target));
+          roomAction(async () => {
+            workspace.driveStatus = await Api.put(path + '/storage/google-drive/folder', { folderId: fd.folderId }, { queueable: false });
+          });
+        };
+        if ($('#driveCreateFolderForm')) $('#driveCreateFolderForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = Object.fromEntries(new FormData(e.target));
+          roomAction(async () => {
+            workspace.driveStatus = await post(path + '/storage/google-drive/folders', { name: fd.name });
+            workspace.driveFolders = await Api.get(path + '/storage/google-drive/folders');
+          });
+        };
+        if ($('#driveDisconnectBtn')) $('#driveDisconnectBtn').onclick = () => roomAction(async () => {
+          workspace.driveStatus = await post(path + '/storage/google-drive/disconnect', {});
+          workspace.driveFolders = [];
+          workspace.driveAuthFlow = null;
+          await refreshDrive();
+        });
         if ($('#roomAssistantForm')) $('#roomAssistantForm').onsubmit = async e => {
           e.preventDefault();
           const input = $('#roomAssistantInput');
@@ -2267,15 +2415,23 @@
             Api.get(path + '/routine/meta'),
             Api.get(path + '/feed'),
             Api.get(path + '/polls'),
-            Api.get(path + '/notifications')
+            Api.get(path + '/notifications'),
+            Api.get(path + '/storage/google-drive'),
+            Api.get(path + '/files')
           ];
           if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
-          const [routineRes, metaRes, feedRes, pollRes, notifRes, teachRes] = await Promise.all(e12Reqs);
+          const [routineRes, metaRes, feedRes, pollRes, notifRes, driveRes, filesRes, teachRes] = await Promise.all(e12Reqs);
           workspace.routine = routineRes;
           workspace.routineMeta = metaRes;
           workspace.feed = feedRes;
           workspace.polls = pollRes;
           workspace.notifications = notifRes || [];
+          workspace.driveStatus = driveRes || null;
+          workspace.files = filesRes || [];
+          workspace.driveAuthFlow = null;
+          workspace.driveFolders = [];
+          workspace.detachNotice = null;
+          workspace.pendingUploadKey = null;
           workspace.teaching = teachRes || null;
           workspace.assistantMessages = [];
           workspace.assistantLoading = false;

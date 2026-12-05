@@ -26,7 +26,7 @@
   function clearSession() { store.del(KEYS.token); store.del(KEYS.user); store.del(KEYS.queue); }
 
   async function send(method, path, body, opts = {}) {
-    const headers = {};
+    const headers = { ...(opts.headers || {}) };
     const token = store.get(KEYS.token);
     if (token && !opts.anonymous) headers.Authorization = 'Bearer ' + token;
     let payload;
@@ -96,7 +96,7 @@
     put: (p, b, opts) => send('PUT', p, b, opts),
     patch: (p, b, opts) => send('PATCH', p, b, opts),
     del: (p, opts) => send('DELETE', p, undefined, opts),
-    upload: (p, formData) => send('POST', p, formData),
+    upload: (p, formData, opts) => send('POST', p, formData, opts),
     async download(path, fallbackName) {
       const target = path.startsWith('http')
         ? path
