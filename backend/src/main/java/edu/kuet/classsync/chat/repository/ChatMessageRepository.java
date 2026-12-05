@@ -17,7 +17,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             JOIN FETCH m.sender s
             WHERE m.classroom IS NULL
               AND m.deleted = false
-              AND (:before IS NULL OR m.sentAt < :before)
+              AND (CAST(:before AS Instant) IS NULL OR m.sentAt < :before)
             ORDER BY m.sentAt DESC, m.id DESC
             """)
     List<ChatMessage> findNewestBefore(@Param("before") Instant before, Pageable pageable);
@@ -27,7 +27,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             JOIN FETCH m.sender s
             WHERE m.classroom.id = :roomId
               AND m.deleted = false
-              AND (:before IS NULL OR m.sentAt < :before)
+              AND (CAST(:before AS Instant) IS NULL OR m.sentAt < :before)
             ORDER BY m.sentAt DESC, m.id DESC
             """)
     List<ChatMessage> findRoomNewestBefore(
