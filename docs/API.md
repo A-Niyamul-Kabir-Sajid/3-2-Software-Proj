@@ -1,0 +1,154 @@
+# ClassSync REST API Reference
+
+Base URL: `/api/v1`. Send `Authorization: Bearer <jwt>` except on public endpoints. Errors use the `ApiError` JSON format (see [epics/CONVENTIONS.md](epics/CONVENTIONS.md) §3). Interactive docs: `/swagger-ui.html`.
+
+Each epic appends its endpoints here in the same PR that adds them.
+
+## Common
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/health | public | none | 200 `{status:"UP"}` | none |
+
+## Auth (E1)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/auth/register | public | `{name, email, password, role?}`; role is `STUDENT` (default) or `CR` | 201 `UserResponse` + `Location` | 400 validation / weak password / role not allowed, 409 email taken |
+| POST | /api/v1/auth/login | public | `{email, password}` | 200 `{token, tokenType:"Bearer", expiresIn, user}` | 400, 401 invalid credentials, 403 disabled account |
+| POST | /api/v1/auth/logout | authenticated | none (uses the Bearer header) | 204; the token is revoked | 401 |
+| GET | /api/v1/auth/me | authenticated | none | 200 `UserResponse` | 401 |
+
+`UserResponse` = `{id, name, email, roles:[…], enabled, createdAt}`. It never contains the password.
+
+## Admin users (E1)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/admin/users?page&size&sort | ADMIN | none | 200 `PageResponse<UserResponse>` | 401, 403 |
+| GET | /api/v1/admin/users/{id} | ADMIN | none | 200 `UserResponse` | 401, 403, 404 |
+| PUT | /api/v1/admin/users/{id}/roles | ADMIN | `{roles:["TEACHER"]}` | 200 `UserResponse` | 400 (empty, or removing your own ADMIN), 403, 404 |
+| PATCH | /api/v1/admin/users/{id}/status | ADMIN | `{enabled:false}` | 200 `UserResponse` | 400 (disabling yourself), 403, 404 |
+| DELETE | /api/v1/admin/users/{id} | ADMIN | none | 204 | 400 (deleting yourself), 403, 404 |
+
+`PageResponse<T>` = `{content:[…], number, size, totalElements, totalPages}`.
+
+### Quick curl examples
+```bash
+API=http://localhost:8080/api/v1
+
+# 1. Register as CR and login
+curl -X POST $API/auth/register -H 'Content-Type: application/json' \
+     -d '{"name":"Rafi","email":"rafi@kuet.ac.bd","password":"secret123","role":"CR"}'
+TOKEN=$(curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
+     -d '{"email":"rafi@kuet.ac.bd","password":"secret123"}' | jq -r .token)
+
+# 2. Check current profile
+curl $API/auth/me -H "Authorization: Bearer $TOKEN"
+
+# 3. Create a notice using the JWT token
+curl -X POST $API/notices -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"title":"CT-2 Tomorrow","body":"CSE 3220 at 10:00 AM in Room 301","pinned":true}'
+
+# 4. Ask the AI (RAG) assistant
+curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"prompt":"When is CT-2?"}'
+```
+
+<!-- E2: Subjects, Routine, Notices -->
+
+## Subjects (E2)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/subjects | authenticated | none | 200 `List<SubjectResponse>` (sorted by code) | 401 |
+| GET | /api/v1/subjects/{id} | authenticated | none | 200 `SubjectResponse` | 401, 404 |
+| POST | /api/v1/subjects | CR, ADMIN | `{code, title, teacherIds?}` | 201 `SubjectResponse` + `Location` | 400 (validation / non-TEACHER), 401, 403, 404 (missing user), 409 (duplicate code) |
+| PUT | /api/v1/subjects/{id} | CR, ADMIN | `{code, title, teacherIds?}` | 200 `SubjectResponse` | 400, 401, 403, 404, 409 |
+| DELETE | /api/v1/subjects/{id} | CR, ADMIN | none | 204 | 401, 403, 404, 409 (in use by routine slots or assignments) |
+
+`SubjectResponse` = `{id, code, title, teachers:[{id, name}]}`.
+
+## Routine (E2)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/routine | authenticated | none | 200 `RoutineResponse` (`{days:[{day, slots:[…]}], totalSlots}`) | 401 |
+| GET | /api/v1/routine/slots/{id} | authenticated | none | 200 `RoutineSlotResponse` | 401, 404 |
+| POST | /api/v1/routine/slots | CR | `{day, startTime, endTime, room, subjectId, teacherId?}` | 201 `RoutineSlotResponse` + `Location` | 400 (endTime <= startTime / non-TEACHER), 401, 403, 404, 409 (overlap) |
+| PUT | /api/v1/routine/slots/{id} | CR | `{day, startTime, endTime, room, subjectId, teacherId?}` | 200 `RoutineSlotResponse` | 400, 401, 403, 404, 409 (overlap) |
+| DELETE | /api/v1/routine/slots/{id} | CR | none | 204 | 401, 403, 404 |
+| POST | /api/v1/routine/undo | CR | none | 200 `RoutineResponse` | 401, 403, 409 (`"Nothing to undo"`) |
+
+## Notices (E2)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/notices?page&size&q | authenticated | none (pinned first, then newest; `q` searches title/body) | 200 `PageResponse<NoticeResponse>` | 401 |
+| GET | /api/v1/notices/{id} | authenticated | none | 200 `NoticeResponse` | 401, 404 |
+| POST | /api/v1/notices | CR, TEACHER | `{title, body?, pinned}` | 201 `NoticeResponse` + `Location` | 400, 401, 403 |
+| PUT | /api/v1/notices/{id} | CR, TEACHER, ADMIN | `{title, body?, pinned}` | 200 `NoticeResponse` | 400, 401, 403 (not author/ADMIN), 404 |
+| DELETE | /api/v1/notices/{id} | CR, TEACHER, ADMIN | none | 204 | 401, 403 (not author/ADMIN), 404 |
+
+`NoticeResponse` = `{id, title, body, pinned, author:{id, name}, createdAt, updatedAt}`.
+
+<!-- E3: Assignments, Comments, Files, Forms -->
+
+## Assignments (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/assignments?subjectId&status=pending\|completed&sort=due\|newest\|subject&page&size | authenticated | none (students see only `PUBLISHED`/`CLOSED`; `status` filters by current user's submissions) | 200 `PageResponse<AssignmentResponse>` | 400 (invalid status/sort), 401 |
+| GET | /api/v1/assignments/{id} | authenticated | none | 200 `AssignmentResponse` | 401, 404 (missing, or DRAFT requested by STUDENT) |
+| POST | /api/v1/assignments | TEACHER, CR | `{title, description?, subjectId, dueAt?, link?, attachmentId?}` | 201 `AssignmentResponse` + `Location` (starts in `DRAFT`) | 400, 401, 403, 404 (missing subject/attachment) |
+| PUT | /api/v1/assignments/{id} | TEACHER, CR, ADMIN | `{title, description?, subjectId, dueAt?, link?, attachmentId?}` | 200 `AssignmentResponse` | 400 (validation or CLOSED), 401, 403 (not author/ADMIN), 404 |
+| POST | /api/v1/assignments/{id}/publish | TEACHER, CR | none (`DRAFT` → `PUBLISHED`) | 200 `AssignmentResponse` | 400 (not DRAFT), 401, 403 (not author), 404 |
+| POST | /api/v1/assignments/{id}/close | TEACHER, CR | none (`PUBLISHED` → `CLOSED`) | 200 `AssignmentResponse` | 400 (not PUBLISHED), 401, 403 (not author), 404 |
+| DELETE | /api/v1/assignments/{id} | TEACHER, CR, ADMIN | none | 204 | 401, 403 (not author/ADMIN), 404 |
+| POST | /api/v1/assignments/{id}/complete | STUDENT | none | 201 `SubmissionResponse` + `Location` | 400 (not PUBLISHED / CLOSED), 401, 403, 404, 409 (already completed) |
+| DELETE | /api/v1/assignments/{id}/complete | STUDENT | none | 204 | 401, 403, 404 |
+| GET | /api/v1/assignments/{id}/submissions | TEACHER, CR | none | 200 `List<SubmissionResponse>` | 401, 403, 404 |
+
+`AssignmentResponse` = `{id, title, description, subject:{id, code}, author:{id, name}, dueAt, link, attachment:{id, name, url}?, status, completedByMe, completedCount}`.  
+`SubmissionResponse` = `{student:{id, name}, completedAt}`.
+
+## Comments (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/assignments/{id}/comments | authenticated | none (filtered by `CommentVisibilityStrategy`) | 200 `List<CommentResponse>` | 401, 404 |
+| POST | /api/v1/assignments/{id}/comments | authenticated | `{text, visibility?}` (`PUBLIC` default, or `TEACHER_ONLY`) | 201 `CommentResponse` + `Location` | 400, 401, 404 |
+| DELETE | /api/v1/comments/{id} | authenticated | none | 204 | 401, 403 (not author/ADMIN), 404 |
+
+`CommentResponse` = `{id, assignmentId, author:{id, name}, text, visibility, createdAt}`.
+
+## Files (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/files | TEACHER, CR | `multipart/form-data` (`file`; allowed: pdf, docx, pptx, png, jpg, zip; max 10 MB) | 201 `FileUploadResponse` + `Location` | 400 (empty/size/type), 401, 403 |
+| GET | /api/v1/files/{id} | authenticated | none | 200 binary stream with `Content-Disposition: attachment` | 401, 404 |
+| DELETE | /api/v1/files/{id} | TEACHER, CR, ADMIN | none | 204 | 401, 403 (not uploader/ADMIN), 404 |
+
+`FileUploadResponse` = `{id, name, url, size}`.
+
+## Forms (E3)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/forms?status=pending\|completed&page&size | authenticated | none (`status` filters by current user's responses) | 200 `PageResponse<ClassFormResponse>` | 400 (invalid status), 401 |
+| GET | /api/v1/forms/{id} | authenticated | none | 200 `ClassFormResponse` | 401, 404 |
+| POST | /api/v1/forms | CR, TEACHER | `{title, description?, url, deadline?}` | 201 `ClassFormResponse` + `Location` | 400, 401, 403 |
+| PUT | /api/v1/forms/{id} | CR, TEACHER, ADMIN | `{title, description?, url, deadline?}` | 200 `ClassFormResponse` | 400, 401, 403 (not author/ADMIN), 404 |
+| DELETE | /api/v1/forms/{id} | CR, TEACHER, ADMIN | none | 204 | 401, 403 (not author/ADMIN), 404 |
+| POST | /api/v1/forms/{id}/submit | STUDENT | none | 201 `FormSubmissionResponse` + `Location` | 400 (deadline passed), 401, 403, 404, 409 (already submitted) |
+| DELETE | /api/v1/forms/{id}/submit | STUDENT | none | 204 | 401, 403, 404 |
+
+`ClassFormResponse` = `{id, title, description, url, deadline, author:{id, name}, submittedByMe, submittedCount, createdAt}`.  
+`FormSubmissionResponse` = `{formId, student:{id, name}, submittedAt}`.
+
+<!-- E4: Chat (pending merge) -->
+
+## Assistant (E5)
+
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| POST | /api/v1/assistant/ask | authenticated | `{"prompt":"When is the quiz?"}` | 200 `AssistantReply` (`ANSWER`, `CLARIFY`, or `CONFIRM`) | 400 (blank/long prompt), 401, 503 (configured LLM unavailable) |
+| POST | /api/v1/assistant/actions/{id}/confirm | CR, TEACHER; action creator | none | 200 `{status:"APPLIED", result}` | 401, 403, 404, 409 |
+| POST | /api/v1/assistant/actions/{id}/cancel | action creator | none | 200 `{status:"CANCELLED"}` | 401, 403, 404, 409 |
+| POST | /api/v1/assistant/actions/{id}/undo | CR, TEACHER; action creator | none | 200 `{status:"UNDONE"}` | 401, 403, 404, 409 |
+| GET | /api/v1/assistant/actions?status=PENDING | CR, TEACHER | optional status (`PENDING` by default) | 200 list of the caller's actions | 400 (invalid status), 401, 403 |
+
+`AssistantReply` = `{type, message, sources:[{type,id,title}], action}`. Question replies use `ANSWER` with source citations; unclear action requests use `CLARIFY`; supported action requests use `CONFIRM` with `{id,summary,before,after}`. Changes are persisted as PENDING and execute only after confirmation. Action status transitions are PENDING → APPLIED or CANCELLED, then APPLIED → UNDONE. When `LLM_API_KEY` is blank, the assistant returns a deterministic fallback answer assembled from matching class documents. Gemini uses `LLM_MODEL` and `LLM_BASE_URL`; optional values are listed in `.env.example`.
