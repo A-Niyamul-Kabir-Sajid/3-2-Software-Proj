@@ -104,5 +104,16 @@ display:flex;flex-direction:column;justify-content:center}
 .toast{position:fixed;right:20px;bottom:20px;z-index:50;max-width:340px;padding:12px 16px;border-radius:14px;background:var(--card);border:1px solid #ff8a1f;color:var(--txt);box-shadow:0 12px 28px rgba(0,0,0,.4)}
 section,h2,article{scroll-margin-top:84px}
 .answer-text{overflow-wrap:anywhere}.answer-text p,.answer-text li{margin:4px 0;color:inherit;font-size:inherit}.answer-text ul{padding-left:1.3em}
-.tag-picker{width:100%;padding:6px 0}.tag-picker summary{cursor:pointer;color:var(--mut)}.tag-options{max-height:12rem;overflow:auto}.tag-options label{display:flex;align-items:center;gap:8px;padding:5px;cursor:pointer}.tag-options input{width:auto;flex:none}.selected-tags{display:flex;flex-wrap:wrap;gap:5px}.selected-tags button{background:#49332d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:pointer}
+.tag-picker{width:100%;padding:6px 0}.tag-picker summary{cursor:pointer;color:var(--mut)}
+.tag-options{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));
+  gap:6px;margin-top:6px;max-height:16rem;overflow:auto;
+}
+.tag-options label{
+  display:flex;align-items:center;gap:6px;padding:7px;min-width:0;
+  border:1px solid var(--line);border-radius:8px;cursor:pointer;
+}
+.tag-options label:has(:checked){border-color:#ff8a1f;background:#492719}
+.tag-options label:has(:focus-visible){outline:2px solid var(--txt);outline-offset:-2px}
+.tag-options input{width:auto;flex:none}.selected-tags{display:flex;flex-wrap:wrap;gap:5px}.selected-tags button{background:#49332d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:pointer}
 .routine-scroll{max-width:100%;overflow:auto;margin-top:14px}.room-grid{border-collapse:collapse}.room-grid caption{text-align:left;padding:8px}.room-grid td,.room-grid th{border:1px solid var(--line);padding:8px;vertical-align:top}.room-grid td{min-width:7rem}.room-grid summary{cursor:pointer;color:var(--mut);margin-top:6px}.room-grid th:first-child{position:sticky;left:0;background:#241511;z-index:1}
