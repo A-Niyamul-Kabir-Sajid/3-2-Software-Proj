@@ -176,3 +176,22 @@ curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
 | GET | /api/v1/assistant/actions?status=PENDING | CR, TEACHER | optional status (`PENDING` by default) | 200 list of the caller's actions | 400 (invalid status), 401, 403 |
 
 `AssistantReply` = `{type, message, sources:[{type,id,title}], action}`. Question replies use `ANSWER` with source citations; unclear action requests use `CLARIFY`; supported action requests use `CONFIRM` with `{id,summary,before,after}`. Changes are persisted as PENDING and execute only after confirmation. Action status transitions are PENDING → APPLIED or CANCELLED, then APPLIED → UNDONE. When `LLM_API_KEY` is blank, the assistant returns a deterministic fallback answer assembled from matching class documents. Gemini uses `LLM_MODEL` and `LLM_BASE_URL`; optional values are listed in `.env.example`.
+
+## Classroom Section Routine (E11)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/classrooms/{roomId}/routine?sectionId&weekOf | approved classroom member | `weekOf` (`YYYY-MM-DD`, optional; overlays dated exceptions for that Sunday–Saturday week) | 200 `SectionRoutineResponse` | 401, 403, 404 |
+| GET | /api/v1/classrooms/{roomId}/routine/meta | approved classroom member | none | 200 `SectionRoutineMetaResponse` (`{sections, subjects, teachers}`) | 401, 403 |
+| POST | /api/v1/classrooms/{roomId}/routine/subjects | classroom CR | `{code, title, teacherIds?}` | 201 `SubjectResponse` + `Location` | 400, 401, 403, 409 |
+| POST | /api/v1/classrooms/{roomId}/routine/slots | classroom CR | `{sectionId, day, startTime, endTime, room, subjectId, teacherId?}` | 201 `SectionRoutineSlotResponse` + `Location` | 400, 401, 403, 404, 409 (same-section overlap) |
+| PUT | /api/v1/classrooms/{roomId}/routine/slots/{slotId} | classroom CR | `{sectionId, day, startTime, endTime, room, subjectId, teacherId?}` | 200 `SectionRoutineSlotResponse` | 400, 401, 403, 404, 409 |
+| DELETE | /api/v1/classrooms/{roomId}/routine/slots/{slotId} | classroom CR | none | 204 | 401, 403, 404 |
+| POST | /api/v1/classrooms/{roomId}/routine/slots/{slotId}/exceptions | classroom CR | `{date, type: CANCELLED\|RESCHEDULED, startTime?, endTime?, room?, teacherId?, note?}` | 200 `RoutineExceptionResponse` | 400, 401, 403, 404, 409 |
+| DELETE | /api/v1/classrooms/{roomId}/routine/exceptions/{exceptionId} | classroom CR | none | 204 | 401, 403, 404 |
+| POST | /api/v1/classrooms/{roomId}/routine/copy/preview | classroom CR | `{sourceSectionId, targetSectionId, scope: WEEK\|DAY\|SLOTS, day?, slotIds?, replaceConflicting}` | 200 `RoutineCopyPreview` | 400, 401, 403, 404 |
+| POST | /api/v1/classrooms/{roomId}/routine/copy | classroom CR | `{sourceSectionId, targetSectionId, scope: WEEK\|DAY\|SLOTS, day?, slotIds?, replaceConflicting}` | 200 `SectionRoutineResponse` | 400, 401, 403, 404, 409 (replacement confirmation required) |
+| GET | /api/v1/classrooms/{roomId}/routine/history | classroom CR | none | 200 `List<SectionHistoryItem>` | 401, 403 |
+| POST | /api/v1/classrooms/{roomId}/routine/history/{changeId}/{undo\|redo}?sectionId&weekOf | classroom CR (actor) | `{revision}` | 200 `SectionRoutineResponse` | 401, 403, 404, 409 (conflict / stale revision) |
+
+`SectionRoutineResponse` = `{classroomId, sectionId, sectionName, weekStart, weekEnd, days:[{day, date, slots:[…]}], totalSlots, activeSlots, teacherConflicts}`.  
+`RoutineCopyPreview` = `{sourceSectionId, sourceSectionName, targetSectionId, targetSectionName, toAdd, toReplace, teacherConflicts, requiresReplaceConfirmation}`.

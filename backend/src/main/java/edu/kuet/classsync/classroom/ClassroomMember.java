@@ -29,4 +29,14 @@ public class ClassroomMember extends BaseEntity {
         this.role = role;
         this.approved = approved;
     }
+
+    public Classroom getRoom() { return room; }
+
+    public User getUser() { return user; }
+
+    public RoleName getRole() { return role; }
+
+    public boolean isApproved() { return approved; }
+
+    public ClassSection getSection() { return section; }
 }

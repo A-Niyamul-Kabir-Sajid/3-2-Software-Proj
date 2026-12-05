@@ -21,7 +21,10 @@ public class RoutineQueryServiceImpl implements RoutineQueryService {
     @Override
     @Transactional(readOnly = true)
     public RoutineResponse getWeek() {
-        WeekRoutine week = RoutineAssembler.build(routineSlotRepository.findAllByOrderByDayAscStartTimeAsc());
+        var legacySlots = routineSlotRepository.findAllByOrderByDayAscStartTimeAsc().stream()
+                .filter(slot -> slot.getClassroom() == null)
+                .toList();
+        WeekRoutine week = RoutineAssembler.build(legacySlots);
         return RoutineMapper.toRoutineResponse(week);
     }
 }

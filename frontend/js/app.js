@@ -159,6 +159,132 @@
     return flattenRoutineSlots(state.routine).find(s => String(s.id) === String(id)) || null;
   }
 
+  function renderWorkspaceRoutine(workspace) {
+    const { room, sections, selectedSection } = workspace;
+    const isRoomCr = room.role === 'CR';
+    const routine = workspace.routine;
+    const meta = workspace.routineMeta || { sections: sections || [], subjects: [], teachers: [] };
+    const activeSecId = workspace.routineSectionId || (routine && routine.sectionId) || selectedSection || (sections[0] && sections[0].id) || '';
+    const secOptions = (sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(activeSecId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    const subjOptions = (meta.subjects || []).map(s => `<option value="${s.id}">${esc(s.code)} — ${esc(s.title)}</option>`).join('');
+    const teacherOptions = `<option value="">Unassigned</option>` + (meta.teachers || []).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+
+    const conflicts = (routine && routine.teacherConflicts) || [];
+    const conflictBanner = conflicts.length
+      ? `<div class="card" role="status" style="margin-top:10px"><b>Teacher conflict flag (${conflicts.length}):</b> ${conflicts.map(c =>
+          `${esc(c.teacherName)} (${esc(c.day)} ${esc(c.start)}–${esc(c.end)}) also in ${esc(c.conflictingSectionName)} (${esc(c.subjectCode)})`).join(' · ')}</div>`
+      : '';
+
+    const daysHtml = routine && (routine.days || []).length
+      ? routine.days.map(dg => `<article class="card" style="margin-top:10px">
+          <h3>${esc(DAY_SHORT[dg.day] || dg.day)}${dg.date ? ' · ' + esc(dg.date) : ''}</h3>
+          ${(dg.slots || []).map(s => {
+            const exBadge = s.cancelled ? ' <span class="badge">CANCELLED</span>'
+              : (s.exception ? ' <span class="badge">RESCHEDULED</span>' : '');
+            const rowConflicts = (s.teacherConflicts || []).length
+              ? `<p class="err">Teacher clash with ${s.teacherConflicts.map(c => esc(c.conflictingSectionName) + ' ' + esc(c.start) + '–' + esc(c.end)).join(', ')}</p>` : '';
+            return `<div class="slot-item" style="margin-top:8px">
+              <b>${esc(s.subject.code)}</b> · ${esc(s.start)}–${esc(s.end)} · Rm ${esc(s.room)}${s.teacher ? ' · ' + esc(s.teacher.name) : ''}${exBadge}
+              ${s.exception && s.exception.note ? `<div class="sub">${esc(s.exception.note)}</div>` : ''}
+              ${rowConflicts}
+              ${isRoomCr ? `<div class="row-wrap" style="margin-top:6px">
+                <button class="btn sm ghost" type="button" data-sec-edit-slot="${s.id}">Edit</button>
+                <button class="btn sm ghost" type="button" data-sec-exc-slot="${s.id}">Date exception</button>
+                ${s.exception ? `<button class="btn sm ghost" type="button" data-sec-del-exc="${s.exception.id}">Clear exception</button>` : ''}
+                <button class="btn sm danger" type="button" data-sec-del-slot="${s.id}">Delete</button>
+              </div>` : ''}
+            </div>`;
+          }).join('')}
+        </article>`).join('')
+      : '<p class="sub" style="margin-top:10px">No slots scheduled for this section.</p>';
+
+    const editingSlot = workspace.editSlotId && routine
+      ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.editSlotId))
+      : null;
+    const excSlot = workspace.exceptionSlotId && routine
+      ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.exceptionSlotId))
+      : null;
+    const copyPreview = workspace.copyPreview;
+
+    return `<section style="margin-top:24px">
+      <h2>Section routine${routine ? ` — ${esc(routine.sectionName)}` : ''}</h2>
+      <div class="row-wrap" style="align-items:end;margin-top:8px">
+        <label>Section <select id="roomRoutineSection">${secOptions}</select></label>
+        <label>Week of <input id="roomRoutineWeek" type="date" value="${esc(workspace.routineWeekOf || '')}"></label>
+        <button class="btn sm ghost" type="button" id="roomRoutineTemplate">Recurring view</button>
+        ${isRoomCr ? '<button class="btn sm ghost" type="button" id="roomRoutineHistory">Action history</button>' : ''}
+      </div>
+      ${workspace.routineMsg ? `<p class="ok-msg" style="margin-top:8px">${esc(workspace.routineMsg)}</p>` : ''}
+      ${conflictBanner}
+      ${daysHtml}
+      ${isRoomCr ? `
+        <div class="grid" style="margin-top:16px">
+          <form class="card" id="roomSubjectForm">
+            <h3>Add subject</h3>
+            <input name="code" placeholder="Code (e.g. CSE 3220)" required maxlength="20">
+            <input name="title" placeholder="Subject title" required maxlength="120" style="margin-top:6px">
+            <button class="btn sm" style="margin-top:8px">Add subject</button>
+          </form>
+          <form class="card" id="roomSlotForm">
+            <h3>${editingSlot ? 'Edit recurring slot' : 'Add recurring slot'}</h3>
+            <select name="day" aria-label="Day">${DAYS.map(d => `<option value="${d}" ${editingSlot && editingSlot.day === d ? 'selected' : ''}>${DAY_SHORT[d]}</option>`).join('')}</select>
+            <div class="row-wrap" style="margin-top:6px">
+              <input name="startTime" type="time" required value="${editingSlot ? esc(editingSlot.start) : '09:00'}">
+              <input name="endTime" type="time" required value="${editingSlot ? esc(editingSlot.end) : '10:00'}">
+            </div>
+            <input name="room" placeholder="Room" required maxlength="30" value="${editingSlot ? esc(editingSlot.room) : ''}" style="margin-top:6px">
+            <select name="subjectId" required style="margin-top:6px">${subjOptions || '<option value="">Add a subject first</option>'}</select>
+            <select name="teacherId" style="margin-top:6px">${teacherOptions}</select>
+            <div class="row-wrap" style="margin-top:8px">
+              <button class="btn sm">${editingSlot ? 'Save slot' : 'Add slot'}</button>
+              ${editingSlot ? '<button class="btn sm ghost" type="button" id="cancelSecSlotEdit">Cancel</button>' : ''}
+            </div>
+          </form>
+        </div>
+        ${excSlot ? `<form class="card" id="roomExceptionForm" style="margin-top:12px">
+          <h3>Dated exception — ${esc(excSlot.subject.code)} (${esc(excSlot.day)})</h3>
+          <input name="date" type="date" required value="${esc(excSlot.date || workspace.routineWeekOf || '')}">
+          <select name="type" style="margin-top:6px"><option value="CANCELLED">Cancel only this date</option><option value="RESCHEDULED">Reschedule this date</option></select>
+          <div class="row-wrap" style="margin-top:6px">
+            <input name="startTime" type="time" value="${esc(excSlot.start)}">
+            <input name="endTime" type="time" value="${esc(excSlot.end)}">
+            <input name="room" placeholder="Room" value="${esc(excSlot.room)}" maxlength="30">
+          </div>
+          <select name="teacherId" style="margin-top:6px">${teacherOptions}</select>
+          <input name="note" placeholder="Optional note" maxlength="250" style="margin-top:6px">
+          <div class="row-wrap" style="margin-top:8px">
+            <button class="btn sm">Save exception</button>
+            <button class="btn sm ghost" type="button" id="cancelSecExc">Cancel</button>
+          </div>
+        </form>` : ''}
+        <form class="card" id="roomCopyForm" style="margin-top:12px">
+          <h3>Copy routine</h3>
+          <div class="row-wrap">
+            <label>From <select name="sourceSectionId" id="copySourceSel">${(sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.copySourceId || activeSecId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+            <label>To <select name="targetSectionId" id="copyTargetSel">${(sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.copyTargetId || (sections[1] ? sections[1].id : '')) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+            <label>Scope <select name="scope" id="copyScopeSel">
+              <option value="WEEK">Whole week</option>
+              <option value="DAY">One day</option>
+              <option value="SLOTS">Selected slots</option>
+            </select></label>
+            <label>Day <select name="day">${DAYS.map(d => `<option value="${d}">${DAY_SHORT[d]}</option>`).join('')}</select></label>
+          </div>
+          <div class="row-wrap" style="margin-top:8px">${(routine && (routine.days || []).flatMap(d => d.slots || []) || []).map(s =>
+            `<label style="font-size:.85rem"><input type="checkbox" name="slotIds" value="${s.id}"> ${esc(DAY_SHORT[s.day] || s.day)} ${esc(s.start)} ${esc(s.subject.code)}</label>`).join('')}</div>
+          <div class="row-wrap" style="margin-top:8px">
+            <button class="btn sm ghost" type="button" id="previewCopyBtn">Preview copy</button>
+            <button class="btn sm" type="submit">Copy routine</button>
+          </div>
+          ${copyPreview ? `<div style="margin-top:10px">
+            <p><b>Preview (${esc(copyPreview.sourceSectionName)} → ${esc(copyPreview.targetSectionName)}):</b> Adding ${copyPreview.toAdd.length} slot(s), replacing ${copyPreview.toReplace.length} slot(s).</p>
+            ${copyPreview.teacherConflicts.length ? `<p class="err">Teacher conflicts: ${copyPreview.teacherConflicts.map(c => esc(c.teacherName) + ' vs ' + esc(c.conflictingSectionName) + ' ' + esc(c.day) + ' ' + esc(c.start)).join('; ')}</p>` : ''}
+            ${copyPreview.requiresReplaceConfirmation ? `<label><input type="checkbox" id="confirmReplaceChk"> Confirm replacing ${copyPreview.toReplace.length} overlapping slot(s) in ${esc(copyPreview.targetSectionName)}</label>` : ''}
+          </div>` : ''}
+        </form>
+      ` : ''}
+    </section>`;
+  }
+
   function renderRoutineEditor() {
     const editing = state.editSlotId ? findSlotById(state.editSlotId) : null;
     const subjects = state.subjects || [];
@@ -321,7 +447,8 @@
           ${room.role === 'CR' || room.teacherCreator ? '<form id="addSection"><input name="name" placeholder="New section name" aria-label="New section name" maxlength="100" required><button class="btn">Add section</button></form>' : ''}
           ${room.role === 'CR' ? `<h2>Invitations</h2><p>Student key: <code>${esc(room.studentKey)}</code></p><button id="rotateKey">Replace student key</button>
             <button id="issueInvite">Create teacher link (24 hours)</button><button id="revokeInvite">Revoke teacher link</button>
-            ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}`;
+            ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}
+          ${renderWorkspaceRoutine(workspace)}`;
       }
       const rooms = (state.classrooms || []).map(room => {
         const requests = (room.requests || []).map(u => `<p>${esc(u.name)} (${esc(u.email)})
@@ -1236,6 +1363,19 @@
           workspace.notices = result.content;
           workspace.query = query;
         };
+        const refreshSectionRoutine = async () => {
+          const qp = new URLSearchParams();
+          if (workspace.routineSectionId) qp.set('sectionId', String(workspace.routineSectionId));
+          if (workspace.routineWeekOf) qp.set('weekOf', workspace.routineWeekOf);
+          const qs = qp.toString();
+          const [rRes, mRes] = await Promise.all([
+            Api.get(path + '/routine' + (qs ? '?' + qs : '')),
+            Api.get(path + '/routine/meta')
+          ]);
+          workspace.routine = rRes;
+          workspace.routineMeta = mRes;
+          if (!workspace.routineSectionId && rRes) workspace.routineSectionId = rRes.sectionId;
+        };
         $('#searchRoomNotices').onsubmit = e => {
           e.preventDefault(); roomAction(() => refreshNotices(new FormData(e.target).get('q')));
         };
@@ -1247,10 +1387,15 @@
         const update = async (suffix, body) => {
           await post(path + suffix, body);
           Object.assign(workspace, await Api.get(path));
+          await refreshSectionRoutine();
           state.error = '';
         };
         $('#switchRoom').onclick = () => { state.workspace = null; state.invitation = null; loadPage(v); };
-        $('#selectSection').onsubmit = e => { e.preventDefault(); roomAction(() => update('/sections/' + e.target.section.value + '/select')); };
+        $('#selectSection').onsubmit = e => {
+          e.preventDefault();
+          workspace.routineSectionId = Number(e.target.section.value) || null;
+          roomAction(() => update('/sections/' + e.target.section.value + '/select'));
+        };
         if ($('#addSection')) $('#addSection').onsubmit = e => {
           e.preventDefault(); roomAction(() => update('/sections', Object.fromEntries(new FormData(e.target))));
         };
@@ -1265,6 +1410,167 @@
           $('#revokeInvite').onclick = () => roomAction(async () => { await update('/teacher-invite/revoke'); state.invitation = null; });
           $('#rotateKey').onclick = () => roomAction(() => update('/student-key/rotate'));
         }
+        if ($('#roomRoutineSection')) $('#roomRoutineSection').onchange = e => {
+          workspace.routineSectionId = Number(e.target.value) || null;
+          workspace.editSlotId = null;
+          workspace.exceptionSlotId = null;
+          workspace.copyPreview = null;
+          roomAction(refreshSectionRoutine);
+        };
+        if ($('#roomRoutineWeek')) $('#roomRoutineWeek').onchange = e => {
+          workspace.routineWeekOf = e.target.value || null;
+          roomAction(refreshSectionRoutine);
+        };
+        if ($('#roomRoutineTemplate')) $('#roomRoutineTemplate').onclick = () => {
+          workspace.routineWeekOf = null;
+          roomAction(refreshSectionRoutine);
+        };
+        if ($('#roomSubjectForm')) $('#roomSubjectForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = Object.fromEntries(new FormData(e.target));
+          roomAction(async () => {
+            await post(path + '/routine/subjects', { code: fd.code.trim(), title: fd.title.trim(), teacherIds: [] });
+            workspace.routineMsg = 'Subject added.';
+            await refreshSectionRoutine();
+          });
+        };
+        if ($('#roomSlotForm')) $('#roomSlotForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = Object.fromEntries(new FormData(e.target));
+          const body = {
+            sectionId: Number(workspace.routineSectionId || workspace.routine?.sectionId),
+            day: fd.day,
+            startTime: fd.startTime,
+            endTime: fd.endTime,
+            room: fd.room.trim(),
+            subjectId: Number(fd.subjectId),
+            teacherId: fd.teacherId ? Number(fd.teacherId) : null
+          };
+          roomAction(async () => {
+            if (workspace.editSlotId) {
+              await Api.put(path + '/routine/slots/' + workspace.editSlotId, body, { queueable: false });
+              workspace.routineMsg = 'Slot updated.';
+              workspace.editSlotId = null;
+            } else {
+              await post(path + '/routine/slots', body);
+              workspace.routineMsg = 'Slot added.';
+            }
+            workspace.copyPreview = null;
+            await refreshSectionRoutine();
+          });
+        };
+        if ($('#cancelSecSlotEdit')) $('#cancelSecSlotEdit').onclick = () => { workspace.editSlotId = null; draw(v); };
+        document.querySelectorAll('[data-sec-edit-slot]').forEach(btn => {
+          btn.onclick = () => { workspace.editSlotId = btn.dataset.secEditSlot; workspace.exceptionSlotId = null; draw(v); };
+        });
+        document.querySelectorAll('[data-sec-exc-slot]').forEach(btn => {
+          btn.onclick = () => { workspace.exceptionSlotId = btn.dataset.secExcSlot; workspace.editSlotId = null; draw(v); };
+        });
+        document.querySelectorAll('[data-sec-del-slot]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await Api.del(path + '/routine/slots/' + btn.dataset.secDelSlot, { queueable: false });
+            workspace.routineMsg = 'Slot deleted.';
+            await refreshSectionRoutine();
+          });
+        });
+        document.querySelectorAll('[data-sec-del-exc]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await Api.del(path + '/routine/exceptions/' + btn.dataset.secDelExc, { queueable: false });
+            workspace.routineMsg = 'Dated exception removed.';
+            await refreshSectionRoutine();
+          });
+        });
+        if ($('#cancelSecExc')) $('#cancelSecExc').onclick = () => { workspace.exceptionSlotId = null; draw(v); };
+        if ($('#roomExceptionForm')) $('#roomExceptionForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = Object.fromEntries(new FormData(e.target));
+          const body = {
+            date: fd.date,
+            type: fd.type,
+            startTime: fd.startTime || null,
+            endTime: fd.endTime || null,
+            room: fd.room ? fd.room.trim() : null,
+            teacherId: fd.teacherId ? Number(fd.teacherId) : null,
+            note: fd.note ? fd.note.trim() : null
+          };
+          roomAction(async () => {
+            await post(path + '/routine/slots/' + workspace.exceptionSlotId + '/exceptions', body);
+            workspace.routineMsg = 'Dated exception saved.';
+            workspace.exceptionSlotId = null;
+            await refreshSectionRoutine();
+          });
+        };
+        const buildCopyBody = () => {
+          const form = $('#roomCopyForm');
+          const fd = new FormData(form);
+          const slotIds = fd.getAll('slotIds').map(Number);
+          return {
+            sourceSectionId: Number(fd.get('sourceSectionId')),
+            targetSectionId: Number(fd.get('targetSectionId')),
+            scope: fd.get('scope'),
+            day: fd.get('day') || null,
+            slotIds,
+            replaceConflicting: Boolean($('#confirmReplaceChk')?.checked)
+          };
+        };
+        if ($('#previewCopyBtn')) $('#previewCopyBtn').onclick = () => {
+          const body = buildCopyBody();
+          workspace.copySourceId = body.sourceSectionId;
+          workspace.copyTargetId = body.targetSectionId;
+          roomAction(async () => {
+            workspace.copyPreview = await post(path + '/routine/copy/preview', body);
+            state.error = '';
+          });
+        };
+        if ($('#roomCopyForm')) $('#roomCopyForm').onsubmit = e => {
+          e.preventDefault();
+          const body = buildCopyBody();
+          workspace.copySourceId = body.sourceSectionId;
+          workspace.copyTargetId = body.targetSectionId;
+          roomAction(async () => {
+            const updated = await post(path + '/routine/copy', body);
+            workspace.routineSectionId = body.targetSectionId;
+            workspace.routine = updated;
+            workspace.copyPreview = null;
+            workspace.routineMsg = 'Routine copied.';
+            state.error = '';
+          });
+        };
+        if ($('#roomRoutineHistory')) $('#roomRoutineHistory').onclick = async () => {
+          try {
+            const changes = await Api.get(path + '/routine/history');
+            const panel = document.createElement('dialog');
+            const groups = new Map();
+            for (const c of changes) {
+              if (!groups.has(c.operationId)) groups.set(c.operationId, []);
+              groups.get(c.operationId).push(c);
+            }
+            panel.innerHTML = '<h2>Section routine history</h2>' + ([...groups.values()].map(group => {
+              const c = group[0];
+              return `<article>${group.map(row => `<p>${esc(row.summary || ('Slot #' + row.slotId))}</p>`).join('')}
+                ${c.state === 'SUPERSEDED' ? 'Superseded' : `<button data-sec-chg="${c.id}">${c.state === 'UNDONE' ? 'Redo' : 'Undo'}</button>`}</article>`;
+            }).join('') || '<p>No changes yet.</p>') + '<form method="dialog"><button>Close</button></form>';
+            document.body.append(panel);
+            panel.onclose = () => panel.remove();
+            panel.querySelectorAll('[data-sec-chg]').forEach(btn => {
+              btn.onclick = async () => {
+                btn.disabled = true;
+                const c = changes.find(item => String(item.id) === btn.dataset.secChg);
+                const qp = workspace.routineSectionId ? `?sectionId=${workspace.routineSectionId}` : '';
+                try {
+                  workspace.routine = await post(`${path}/routine/history/${c.id}/${c.state === 'UNDONE' ? 'redo' : 'undo'}${qp}`, { revision: c.revision });
+                  workspace.routineMsg = c.state === 'UNDONE' ? 'Change redone.' : 'Change undone.';
+                } catch (ex) { state.error = fmtErr(ex); }
+                panel.close();
+                draw(v);
+              };
+            });
+            panel.showModal();
+          } catch (ex) {
+            state.error = fmtErr(ex);
+            draw(v);
+          }
+        };
         return;
       }
       document.querySelectorAll('[data-open-room]').forEach(btn => {
@@ -1272,6 +1578,10 @@
           const path = '/classrooms/' + btn.dataset.openRoom;
           const workspace = await Api.get(path);
           workspace.notices = (await Api.get(path + '/notices')).content;
+          const secParam = workspace.selectedSection ? `?sectionId=${workspace.selectedSection}` : '';
+          workspace.routine = await Api.get(path + '/routine' + secParam);
+          workspace.routineMeta = await Api.get(path + '/routine/meta');
+          workspace.routineSectionId = workspace.routine?.sectionId || workspace.selectedSection || null;
           state.workspace = workspace;
           state.error = '';
         });
