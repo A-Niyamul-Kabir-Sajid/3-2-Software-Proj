@@ -209,3 +209,13 @@ curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
 | POST/GET/DELETE | /api/v1/classrooms/{roomId}/files (`/{fileId}`) | staff upload; member download; uploader delete | `multipart/form-data` (`file`) | 201 `FileUploadResponse` / 200 stream / 204 | 400, 401, 403, 404, 409 |
 | POST/DELETE | /api/v1/classrooms/{roomId}/references (`/{refId}`) | source item author (`CR` blocked on `TEACHER` item) | `{sourceType, sourceId, targetType, targetId}` | 201 `ResolvedReferenceResponse` / 204 | 400, 401, 403, 404, 409 |
 | GET/POST | /api/v1/classrooms/{roomId}/polls (`/{pollId}`, `/vote`, `/close`, `/archive`) | member read; staff create; `STUDENT` vote; author close/archive | `PollCreateRequest` (`question, options, identityMode: ANONYMOUS\|NAMED, resultVisibility: AFTER_VOTE\|AFTER_CLOSE, sectionIds?, subjectIds?`) | 200 / 201 | 400 (closed), 401, 403, 404, 409 (already voted) |
+
+## Classroom Threaded Assignment Discussions (E13)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/classrooms/{roomId}/assignments/{id}/discussion/recipients | approved classroom member | none | 200 `List<DiscussionParticipant>` (`{id, name, role, assignmentAuthor, self}`) | 401, 403, 404 |
+| GET | /api/v1/classrooms/{roomId}/assignments/{id}/comments?q | approved classroom member | optional query `q` (searches only caller-visible nodes) | 200 `DiscussionThreadResponse` (`{assignmentId, assignmentAuthorId, totalVisibleCount, comments:[…]}`) | 401, 403, 404 |
+| POST | /api/v1/classrooms/{roomId}/assignments/{id}/comments | approved classroom member | `{parentId?, text, visibility: PUBLIC\|PRIVATE\|TEACHER_ONLY, recipientIds?}` | 201 `ClassroomCommentResponse` + `Location` | 400 (`PRIVATE`→`PUBLIC` or expanded audience or empty/non-member recipient), 401, 403 (invisible parent), 404 |
+| DELETE | /api/v1/classrooms/{roomId}/comments/{commentId} | comment author only | none | 204 (cascades nested replies) | 401, 403, 404 |
+
+Notes: `PRIVATE` threads and migrated `TEACHER_ONLY` threads are visible only to approved classroom members in `{author} ∪ recipients`; assignment teacher ownership does not implicitly grant access to a private thread addressed to others. Assignment previews (`visibleCommentCount`), reply counts (`visibleReplyCount`), and search results are filtered per caller.

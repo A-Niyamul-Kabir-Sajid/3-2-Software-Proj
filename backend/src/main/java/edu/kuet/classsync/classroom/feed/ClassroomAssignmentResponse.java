@@ -20,6 +20,7 @@ public record ClassroomAssignmentResponse(
         AssignmentStatus status,
         boolean completedByMe,
         long completedCount,
+        long visibleCommentCount,
         List<SectionTag> sections,
         List<SubjectTag> subjects,
         String tagDisplay,
