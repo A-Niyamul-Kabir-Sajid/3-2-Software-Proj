@@ -261,9 +261,119 @@ Full request/response schemas, query parameters, error codes, and `curl` example
 
 ---
 
-## Quick Run & Tests *(expanded in E8-S4 & E8-S5)*
+## Run Locally
 
-- **Tests (H2 in-memory, no DB required):** `cd backend && mvn clean verify` (currently **115 tests**: 74 unit + 41 integration)
-- **Backend (PostgreSQL):** configure env vars from [`backend/.env.example`](backend/.env.example) (`DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, optional `LLM_API_KEY`) and run `cd backend && mvn spring-boot:run` → `http://localhost:8080`
-- **Frontend PWA:** `cd frontend && npx serve .` → `http://localhost:3000`
-- **Docs:** [PROJECT_GUIDELINE.md](docs/PROJECT_GUIDELINE.md) · [TEAM_PLAN.md](docs/TEAM_PLAN.md) · [epics/](docs/epics/) · [agent.md](docs/agent.md) · [GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) · [API.md](docs/API.md)
+### 1. With Docker Compose *(E6)*
+
+```bash
+cp .env.example .env
+# Edit .env with strong DB_PASSWORD, JWT_SECRET (>= 32 chars), and ADMIN_PASSWORD
+docker compose up --build
+```
+
+Once healthy:
+- **Frontend PWA (Nginx):** `http://localhost:3000`
+- **Backend REST API:** `http://localhost:8080/api/v1`
+- **Swagger UI:** `http://localhost:8080/swagger-ui.html`
+- **Prometheus *(E7)*:** `http://localhost:9090`
+- **Grafana *(E7)*:** `http://localhost:3001`
+
+> **Note:** `backend/Dockerfile` compiles the JAR with `-DskipTests` because automated unit and integration tests run in GitHub Actions CI before any image or deployment proceeds.
+
+### 2. Without Docker
+
+#### Option A — Quick In-Memory H2 *(no PostgreSQL installation required)*
+```powershell
+# Terminal 1: Backend (H2 test profile; optional --app.demo-data=true seeds demo accounts & data)
+cd backend
+mvn spring-boot:test-run "-Dspring-boot.run.profiles=test"
+
+# Terminal 2: Frontend static server
+cd frontend
+npx serve -l 3000 .
+```
+Default test admin when running the `test` profile without `--app.demo-data=true`: `admin@test.local` / `admin12345`.
+
+#### Option B — Local PostgreSQL (`dev` profile)
+Ensure PostgreSQL 16 is running with a `classsync` database, set the variables from [`.env.example`](.env.example), and run:
+```powershell
+cd backend
+mvn spring-boot:run
+```
+Serve `frontend/` on `http://localhost:3000` (`npx serve -l 3000 .`).
+
+### 3. Running Tests
+
+```powershell
+cd backend
+mvn clean verify
+```
+Runs the full JUnit 5 + Mockito + Spring MockMvc suite against H2 (**117 tests total: 73 unit + 44 integration**). Surefire configures `-Dnet.bytebuddy.experimental=true` in `backend/pom.xml` so Mockito/ByteBuddy also works if developers run a newer local JDK than Java 17.
+
+---
+
+## Environment Variables
+
+All secrets and environment-specific settings are supplied via environment variables (no credentials committed in git; see [`.env.example`](.env.example) and [`backend/src/main/resources/application.properties`](backend/src/main/resources/application.properties)):
+
+| Name | Purpose | Example / Default | Required |
+|---|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | Active Spring profile (`dev`, `prod`, `test`) | `prod` (default `dev`) | Prod / Docker |
+| `PORT` | HTTP port bound by Spring Boot (set by Render) | `8080` | No |
+| `DB_NAME` | PostgreSQL database name used by `docker-compose.yml` | `classsync` | Docker |
+| `DB_URL` | JDBC connection URL for PostgreSQL | `jdbc:postgresql://db:5432/classsync` | Yes (`dev`/`prod`) |
+| `DB_USERNAME` | PostgreSQL username | `classsync` | Yes (`dev`/`prod`) |
+| `DB_PASSWORD` | PostgreSQL password | `change-me` | Yes (`dev`/`prod`) |
+| `JWT_SECRET` | HMAC-SHA signing key (>= 32 chars) | `replace-with-32+-char-random-secret` | Yes |
+| `JWT_EXPIRATION_MINUTES` | JWT token lifetime in minutes | `120` | No |
+| `ADMIN_EMAIL` | Seeded initial `ADMIN` email | `admin@classsync.local` | No |
+| `ADMIN_PASSWORD` | Password for initial `ADMIN` seed (skipped if blank) | `change-me-123` | Recommended |
+| `CORS_ALLOWED_ORIGIN` | Comma-separated allowed frontend origins | `http://localhost:3000` | Yes in prod |
+| `UPLOAD_DIR` | Directory where `LocalFileStorage` saves uploads | `./uploads` (`/app/uploads` in Docker) | No |
+| `UPLOAD_MAX_SIZE_MB` | Application-level max file upload size in MB | `10` | No |
+| `STORAGE_TYPE` | Storage factory selector (`local` or future `cloud`) | `local` | No |
+| `LLM_API_KEY` | Google Gemini API key (blank enables offline fallback) | *(empty)* | No |
+| `LLM_MODEL` | Gemini model identifier | `gemini-flash-latest` | No |
+| `LLM_BASE_URL` | Gemini REST API base URL | `https://generativelanguage.googleapis.com` | No |
+| `DEMO_DATA` | Enables `DemoDataSeeder` (`app.demo-data`) on startup | `false` (`true` for demo only) | No |
+
+---
+
+## Git Workflow & CI/CD
+
+### Branching & Review Process
+Defined in [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md):
+- Protected branches: `main` (production releases only) and `develop` (integration branch). Direct pushes to `main` are blocked.
+- Feature branches follow `feature/E<n>-<slug>` branched from `develop` and merged back via Pull Request.
+- Every PR requires **1 approval** (**Dev1** reviews all PRs; **Dev2** reviews **Dev1**'s PRs) and a green CI `build-and-test` status check.
+- Commits follow **Conventional Commits** (`feat(...)`, `fix(...)`, `docs(...)`, `ci(...)`, `test(...)`).
+
+> **Branch Protection Screenshot:** *Add GitHub Settings → Branches protection screenshot here once final E6 release check is captured.*
+
+### CI/CD Pipeline
+Configured in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+1. **`build-and-test`** *(PRs to `develop`/`main` and pushes to `develop`/`main`)*: Sets up Temurin JDK 17 with Maven cache, runs `mvn -B clean verify` against H2, and uploads `backend/target/surefire-reports/`.
+2. **`docker-build`** *(E6)*: Runs after `build-and-test` succeeds to verify `backend/Dockerfile` builds cleanly.
+3. **`deploy`** *(E6, `push` to `main` only)*: Calls Render deploy hooks stored in GitHub Actions Secrets (`RENDER_DEPLOY_HOOK_URL`, `RENDER_FRONTEND_DEPLOY_HOOK_URL`) and polls `/api/v1/health`.
+- **Why Render Auto-Deploy is Off:** Disabling Render's automatic branch watcher ensures production only redeploys after GitHub Actions passes all 117 tests and builds the Docker image on `main`.
+
+---
+
+## Demo Mode & 15-Minute Demo Script
+
+Setting `DEMO_DATA=true` (`--app.demo-data=true`) activates [`DemoDataSeeder`](backend/src/main/java/edu/kuet/classsync/common/config/DemoDataSeeder.java), which idempotently seeds 5 demo accounts (password **`DemoPass123!`**, **demo only** — keep disabled in normal production):
+- `admin@classsync.demo` (`ADMIN`) · `cr@classsync.demo` (`CR`) · `teacher@classsync.demo` (`TEACHER`) · `student1@classsync.demo` (`STUDENT`) · `student2@classsync.demo` (`STUDENT`)
+- Plus 3 subjects (`CSE 3220`, `CSE 3201`, `CSE 3207`), 6 weekly routine slots, 3 notices, 3 assignments (`2 PUBLISHED` + `1 DRAFT`), 1 submission, 2 comments (`PUBLIC` + `TEACHER_ONLY`), and 1 form.
+
+Full 15-minute presenter rundown and talking points: **[`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)**.
+
+---
+
+## Documentation
+- [docs/PROJECT_GUIDELINE.md](docs/PROJECT_GUIDELINE.md) — CSE 3220 requirements & marking rubric
+- [docs/TEAM_PLAN.md](docs/TEAM_PLAN.md) — Epics, stories, DB tables, pattern map & test quota
+- [docs/epics/](docs/epics/) — Detailed specs per epic & shared conventions
+- [docs/agent.md](docs/agent.md) — AI/developer rules, epic status board & test count tracker
+- [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) — Branching, commit conventions, PR & review rules
+- [docs/API.md](docs/API.md) — Full REST API reference & `curl` examples
+- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — 15-minute presentation script & demo checklist
