@@ -12,6 +12,8 @@ import edu.kuet.classsync.classroom.ClassSection;
 import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomService;
 import edu.kuet.classsync.classroom.feed.ClassroomDtos.AttachmentSummary;
+import edu.kuet.classsync.comment.discussion.ClassroomDiscussionService;
+import edu.kuet.classsync.comment.repository.CommentRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
@@ -62,6 +64,8 @@ public class ClassroomCourseworkService {
     private final FormResponseRepository formResponseRepository;
     private final AttachmentRepository attachmentRepository;
     private final ClassroomPollService pollService;
+    private final CommentRepository commentRepository;
+    private final ClassroomDiscussionService discussionService;
 
     public ClassroomCourseworkService(
             ClassroomService classrooms,
@@ -75,7 +79,9 @@ public class ClassroomCourseworkService {
             ClassFormRepository formRepository,
             FormResponseRepository formResponseRepository,
             AttachmentRepository attachmentRepository,
-            ClassroomPollService pollService) {
+            ClassroomPollService pollService,
+            CommentRepository commentRepository,
+            ClassroomDiscussionService discussionService) {
         this.classrooms = classrooms;
         this.ownership = ownership;
         this.tagSupport = tagSupport;
@@ -88,6 +94,8 @@ public class ClassroomCourseworkService {
         this.formResponseRepository = formResponseRepository;
         this.attachmentRepository = attachmentRepository;
         this.pollService = pollService;
+        this.commentRepository = commentRepository;
+        this.discussionService = discussionService;
     }
 
     @Transactional(readOnly = true)
@@ -119,11 +127,13 @@ public class ClassroomCourseworkService {
                     .toList();
             Map<Long, Boolean> completedMap = mapCompletedAssignments(visibleAssignments, viewer.getUser());
             Map<Long, Long> completedCounts = countCompletedAssignments(visibleAssignments);
+            Map<Long, Long> visibleCommentCounts = countVisibleComments(roomId, visibleAssignments, viewer.getUser());
             for (Assignment a : visibleAssignments) {
                 ClassroomAssignmentResponse res = toAssignmentResponse(
                         roomId, a,
                         completedMap.getOrDefault(a.getId(), false),
                         completedCounts.getOrDefault(a.getId(), 0L),
+                        visibleCommentCounts.getOrDefault(a.getId(), 0L),
                         refsByKey.getOrDefault(PostReferenceService.key(FeedItemType.ASSIGNMENT, a.getId()), List.of()));
                 items.add(assignmentToFeedItem(res));
             }
@@ -175,11 +185,13 @@ public class ClassroomCourseworkService {
                 .toList();
         Map<Long, Boolean> completedMap = mapCompletedAssignments(myAssignments, me);
         Map<Long, Long> completedCounts = countCompletedAssignments(myAssignments);
+        Map<Long, Long> visibleCommentCounts = countVisibleComments(roomId, myAssignments, me);
         List<ClassroomAssignmentResponse> assignmentViews = myAssignments.stream()
                 .map(a -> toAssignmentResponse(
                         roomId, a,
                         completedMap.getOrDefault(a.getId(), false),
                         completedCounts.getOrDefault(a.getId(), 0L),
+                        visibleCommentCounts.getOrDefault(a.getId(), 0L),
                         refsByKey.getOrDefault(PostReferenceService.key(FeedItemType.ASSIGNMENT, a.getId()), List.of())))
                 .toList();
 
@@ -296,6 +308,7 @@ public class ClassroomCourseworkService {
                 .toList();
         Map<Long, Boolean> completedMap = mapCompletedAssignments(visible, viewer.getUser());
         Map<Long, Long> completedCounts = countCompletedAssignments(visible);
+        Map<Long, Long> visibleCommentCounts = countVisibleComments(roomId, visible, viewer.getUser());
         Map<String, List<ResolvedReferenceResponse>> refsByKey =
                 referenceService.resolveAllForRoom(roomId, viewer.getUser());
 
@@ -321,6 +334,7 @@ public class ClassroomCourseworkService {
                         roomId, a,
                         completedMap.getOrDefault(a.getId(), false),
                         completedCounts.getOrDefault(a.getId(), 0L),
+                        visibleCommentCounts.getOrDefault(a.getId(), 0L),
                         refsByKey.getOrDefault(PostReferenceService.key(FeedItemType.ASSIGNMENT, a.getId()), List.of())))
                 .toList();
     }
@@ -334,7 +348,10 @@ public class ClassroomCourseworkService {
         }
         boolean completedByMe = submissionRepository.existsByAssignmentIdAndStudentId(id, viewer.getUser().getId());
         long completedCount = submissionRepository.countByAssignmentId(id);
-        return toAssignmentResponse(roomId, a, completedByMe, completedCount,
+        long visibleCommentCount = discussionService
+                .countVisibleCommentsByAssignment(roomId, List.of(id), viewer.getUser().getId())
+                .getOrDefault(id, 0L);
+        return toAssignmentResponse(roomId, a, completedByMe, completedCount, visibleCommentCount,
                 referenceService.resolveForSource(roomId, FeedItemType.ASSIGNMENT, id, viewer.getUser()));
     }
 
@@ -359,7 +376,7 @@ public class ClassroomCourseworkService {
         assignment.replaceSections(sections);
         assignment.replaceSubjects(subjects);
         Assignment saved = assignmentRepository.save(assignment);
-        return toAssignmentResponse(roomId, saved, false, 0, List.of());
+        return toAssignmentResponse(roomId, saved, false, 0, 0, List.of());
     }
 
     @Transactional
@@ -384,7 +401,10 @@ public class ClassroomCourseworkService {
 
         boolean completedByMe = submissionRepository.existsByAssignmentIdAndStudentId(id, actor.getUser().getId());
         long completedCount = submissionRepository.countByAssignmentId(id);
-        return toAssignmentResponse(roomId, a, completedByMe, completedCount,
+        long visibleCommentCount = discussionService
+                .countVisibleCommentsByAssignment(roomId, List.of(id), actor.getUser().getId())
+                .getOrDefault(id, 0L);
+        return toAssignmentResponse(roomId, a, completedByMe, completedCount, visibleCommentCount,
                 referenceService.resolveForSource(roomId, FeedItemType.ASSIGNMENT, id, actor.getUser()));
     }
 
@@ -416,7 +436,10 @@ public class ClassroomCourseworkService {
         }
         boolean completedByMe = submissionRepository.existsByAssignmentIdAndStudentId(id, actor.getUser().getId());
         long completedCount = submissionRepository.countByAssignmentId(id);
-        return toAssignmentResponse(roomId, a, completedByMe, completedCount,
+        long visibleCommentCount = discussionService
+                .countVisibleCommentsByAssignment(roomId, List.of(id), actor.getUser().getId())
+                .getOrDefault(id, 0L);
+        return toAssignmentResponse(roomId, a, completedByMe, completedCount, visibleCommentCount,
                 referenceService.resolveForSource(roomId, FeedItemType.ASSIGNMENT, id, actor.getUser()));
     }
 
@@ -427,6 +450,8 @@ public class ClassroomCourseworkService {
         ownership.requireCanModify(roomId, a.getAuthor(), actor, "assignment");
         referenceRepository.deleteByClassroomIdAndSourceTypeAndSourceId(roomId, FeedItemType.ASSIGNMENT, id);
         referenceRepository.deleteByClassroomIdAndTargetTypeAndTargetId(roomId, FeedItemType.ASSIGNMENT, id);
+        commentRepository.clearParentsByAssignmentId(id);
+        commentRepository.deleteByAssignmentId(id);
         submissionRepository.deleteByAssignmentId(id);
         assignmentRepository.delete(a);
     }
@@ -762,8 +787,13 @@ public class ClassroomCourseworkService {
                 n.getUpdatedAt());
     }
 
+    private Map<Long, Long> countVisibleComments(Long roomId, List<Assignment> list, User viewer) {
+        List<Long> ids = list.stream().map(Assignment::getId).toList();
+        return discussionService.countVisibleCommentsByAssignment(roomId, ids, viewer.getId());
+    }
+
     private ClassroomAssignmentResponse toAssignmentResponse(
-            Long roomId, Assignment a, boolean completedByMe, long completedCount,
+            Long roomId, Assignment a, boolean completedByMe, long completedCount, long visibleCommentCount,
             List<ResolvedReferenceResponse> refs) {
         Set<Subject> subj = effectiveSubjects(a);
         Attachment att = a.getAttachment();
@@ -780,6 +810,7 @@ public class ClassroomCourseworkService {
                 a.getStatus(),
                 completedByMe,
                 completedCount,
+                visibleCommentCount,
                 ClassroomTagSupport.toSectionTags(a.getSections()),
                 ClassroomTagSupport.toSubjectTags(subj),
                 TagFormatter.format(a.getSections(), subj),
@@ -822,6 +853,7 @@ public class ClassroomCourseworkService {
                 null,
                 false,
                 0L,
+                0L,
                 ClassroomTagSupport.toSectionTags(n.getSections()),
                 ClassroomTagSupport.toSubjectTags(n.getSubjects()),
                 TagFormatter.format(n.getSections(), n.getSubjects()),
@@ -845,6 +877,7 @@ public class ClassroomCourseworkService {
                 a.attachment(),
                 a.completedByMe(),
                 a.completedCount(),
+                a.visibleCommentCount(),
                 a.sections(),
                 a.subjects(),
                 a.tagDisplay(),
@@ -868,6 +901,7 @@ public class ClassroomCourseworkService {
                 null,
                 f.submittedByMe(),
                 f.submittedCount(),
+                0L,
                 f.sections(),
                 f.subjects(),
                 f.tagDisplay(),
@@ -891,6 +925,7 @@ public class ClassroomCourseworkService {
                 null,
                 p.hasVoted(),
                 p.totalVotes() == null ? 0L : p.totalVotes(),
+                0L,
                 p.sections(),
                 p.subjects(),
                 p.tagDisplay(),

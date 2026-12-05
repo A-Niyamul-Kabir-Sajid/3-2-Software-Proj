@@ -175,6 +175,7 @@ public class AssignmentService {
         User actor = currentUser.get();
         Assignment assignment = findAssignment(id);
         requireAuthorOrAdmin(assignment, actor);
+        commentRepository.clearParentsByAssignmentId(id);
         commentRepository.deleteByAssignmentId(id);
         submissionRepository.deleteByAssignmentId(id);
         assignmentRepository.delete(assignment);

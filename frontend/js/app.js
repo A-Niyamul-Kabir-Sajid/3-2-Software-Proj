@@ -159,6 +159,111 @@
     return flattenRoutineSlots(state.routine).find(s => String(s.id) === String(id)) || null;
   }
 
+  function findDiscussionNode(nodes, targetId) {
+    for (const node of nodes || []) {
+      if (String(node.id) === String(targetId)) return node;
+      const found = findDiscussionNode(node.replies, targetId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function renderRoomDiscussionNode(workspace, assignmentId, node) {
+    const meId = String(Api.user()?.id || '');
+    const isPrivate = node.visibility !== 'PUBLIC';
+    const audienceLabel = isPrivate
+      ? `Private · Visible to: ${(node.recipients || []).map(r => esc(r.name)).join(', ')}`
+      : 'Public to classroom';
+    const replyBadge = node.visibleReplyCount > 0
+      ? `<span class="tag">${node.visibleReplyCount} ${node.visibleReplyCount === 1 ? 'reply' : 'replies'}</span>`
+      : '';
+    const canDelete = node.author && String(node.author.id) === meId;
+    const repliesHtml = (node.replies || []).length
+      ? `<div style="margin-left:16px;border-left:2px solid var(--line);padding-left:10px;margin-top:6px">
+          ${node.replies.map(r => renderRoomDiscussionNode(workspace, assignmentId, r)).join('')}
+        </div>`
+      : '';
+    return `<div style="margin-top:8px">
+      <div class="comment ${isPrivate ? 'priv' : ''}">
+        <div class="row-wrap" style="justify-content:space-between;align-items:center">
+          <span><b>${esc(node.author ? node.author.name : 'Member')}</b> <span class="tag">${esc(node.author ? node.author.role : '')}</span></span>
+          <span class="sub">${audienceLabel} ${replyBadge}</span>
+        </div>
+        <p style="margin-top:4px">${esc(node.text)}</p>
+        <div class="row-wrap" style="margin-top:4px">
+          <button class="btn xs ghost" type="button" data-room-reply-asg="${assignmentId}" data-room-reply-parent="${node.id}">Reply</button>
+          ${canDelete ? `<button class="btn xs danger" type="button" data-room-del-comment="${node.id}" data-room-del-asg="${assignmentId}">Delete</button>` : ''}
+        </div>
+      </div>
+      ${repliesHtml}
+    </div>`;
+  }
+
+  function renderRoomDiscussion(workspace, assignmentId) {
+    const thread = workspace.discussions && workspace.discussions[assignmentId];
+    const recipients = (workspace.discussionRecipients && workspace.discussionRecipients[assignmentId]) || [];
+    if (!thread) {
+      return '<p class="sub" style="margin-top:8px">Loading discussion…</p>';
+    }
+    const replyTarget = workspace.replyTarget && String(workspace.replyTarget.assignmentId) === String(assignmentId)
+      ? workspace.replyTarget
+      : null;
+    const parentIsPrivate = Boolean(replyTarget && replyTarget.visibility !== 'PUBLIC');
+    const visByAsg = workspace.discVis || {};
+    const vis = parentIsPrivate ? 'PRIVATE' : (visByAsg[assignmentId] || 'PUBLIC');
+
+    const parentAudienceSet = parentIsPrivate ? new Set((replyTarget.recipientIds || []).map(String)) : null;
+    const selectable = recipients.filter(p => !p.self && (!parentAudienceSet || parentAudienceSet.has(String(p.id))));
+    const teacherOption = selectable.find(p => p.assignmentAuthor);
+
+    const nodesHtml = (thread.comments || []).length
+      ? thread.comments.map(c => renderRoomDiscussionNode(workspace, assignmentId, c)).join('')
+      : '<p class="sub" style="margin-top:8px">No discussion comments yet.</p>';
+
+    const initialAudience = vis === 'PUBLIC'
+      ? 'Who can read this: Everyone in this classroom'
+      : 'Who can read this: Select at least one member below (plus you)';
+
+    return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+      <div class="row-wrap" style="justify-content:space-between;align-items:center">
+        <b>Discussion (${thread.totalVisibleCount || 0})</b>
+        <form class="row-wrap" data-room-disc-search-form="${assignmentId}">
+          <input name="q" placeholder="Filter comments…" value="${esc((workspace.discSearch && workspace.discSearch[assignmentId]) || '')}" style="max-width:170px">
+          <button class="btn xs ghost" type="submit">Search</button>
+        </form>
+      </div>
+      ${nodesHtml}
+      <form class="stack" data-room-disc-form="${assignmentId}" style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)">
+        ${replyTarget ? `<div class="row-wrap" style="justify-content:space-between;align-items:center">
+          <span class="sub">Replying to <b>${esc(replyTarget.authorName)}</b> (${esc(replyTarget.visibility)})</span>
+          <button class="btn xs ghost" type="button" data-room-cancel-reply="${assignmentId}">Cancel reply</button>
+        </div>` : ''}
+        <div class="row-wrap" style="align-items:center">
+          ${parentIsPrivate
+            ? '<input type="hidden" name="visibility" value="PRIVATE"><span class="tag">Private reply (must stay within parent audience)</span>'
+            : `<label>Audience <select name="visibility" data-room-disc-vis="${assignmentId}">
+                <option value="PUBLIC" ${vis === 'PUBLIC' ? 'selected' : ''}>Public to classroom</option>
+                <option value="PRIVATE" ${vis === 'PRIVATE' ? 'selected' : ''}>Private (selected members)</option>
+              </select></label>`}
+          ${vis !== 'PUBLIC' && teacherOption
+            ? `<button class="btn xs ghost" type="button" data-room-priv-teacher="${assignmentId}" data-teacher-id="${teacherOption.id}" data-teacher-name="${esc(teacherOption.name)}">Private to assignment teacher</button>`
+            : ''}
+        </div>
+        ${vis !== 'PUBLIC' ? `<div class="row-wrap" data-room-recip-box="${assignmentId}">
+          ${selectable.map(p => `<label style="font-size:.85rem">
+            <input type="checkbox" name="recipientIds" value="${p.id}" data-recip-name="${esc(p.name)}" data-room-recip-chk="${assignmentId}">
+            ${esc(p.name)} (${esc(p.role)}${p.assignmentAuthor ? ' · author' : ''})
+          </label>`).join('') || '<span class="sub">No eligible recipients available.</span>'}
+        </div>` : ''}
+        <div class="sub" data-room-audience-preview="${assignmentId}">${initialAudience}</div>
+        <div class="row-wrap">
+          <input name="text" placeholder="Write a comment or private reply…" maxlength="1000" required>
+          <button class="btn sm" type="submit">Post</button>
+        </div>
+      </form>
+    </div>`;
+  }
+
   function renderPollBlock(poll, room) {
     const isStaff = ['CR', 'TEACHER'].includes(room.role);
     const isAuthor = String(poll.author.id) === String(Api.user()?.id);
@@ -228,7 +333,11 @@
             ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-asg-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
           ${room.role === 'STUDENT' && item.type === 'FORM'
             ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-form-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
+          ${item.type === 'ASSIGNMENT'
+            ? `<button class="btn sm ghost" type="button" data-room-toggle-disc="${item.id}">${String(workspace.openDiscussionId) === String(item.id) ? 'Hide discussion' : `Discussion (${item.visibleCommentCount || 0})`}</button>` : ''}
         </div>
+        ${item.type === 'ASSIGNMENT' && String(workspace.openDiscussionId) === String(item.id)
+          ? renderRoomDiscussion(workspace, item.id) : ''}
       </article>`;
     }).join('') || '<p class="sub">No shared feed items matching the filter.</p>';
 
@@ -1695,6 +1804,131 @@
         document.querySelectorAll('[data-dl-url]').forEach(btn => {
           btn.onclick = () => roomAction(() => Api.download(btn.dataset.dlUrl, btn.dataset.dlName));
         });
+        const loadDiscussion = async (asgId, q) => {
+          workspace.discussions = workspace.discussions || {};
+          workspace.discussionRecipients = workspace.discussionRecipients || {};
+          const qp = q ? `?q=${encodeURIComponent(q)}` : '';
+          const [thread, recips] = await Promise.all([
+            Api.get(`${path}/assignments/${asgId}/comments${qp}`),
+            Api.get(`${path}/assignments/${asgId}/discussion/recipients`)
+          ]);
+          workspace.discussions[asgId] = thread;
+          workspace.discussionRecipients[asgId] = recips;
+        };
+        const refreshPreview = asgId => {
+          const preview = document.querySelector(`[data-room-audience-preview="${asgId}"]`);
+          const form = document.querySelector(`[data-room-disc-form="${asgId}"]`);
+          if (!preview || !form) return;
+          const visInput = form.querySelector('[name="visibility"]');
+          if (!visInput || visInput.value === 'PUBLIC') {
+            preview.textContent = 'Who can read this: Everyone in this classroom';
+            return;
+          }
+          const names = [...form.querySelectorAll('[name="recipientIds"]:checked')].map(el => el.dataset.recipName);
+          const myName = Api.user()?.name || 'You';
+          preview.textContent = names.length
+            ? `Who can read this: ${[myName, ...names].join(', ')}`
+            : 'Who can read this: Select at least one member below (plus you)';
+        };
+        document.querySelectorAll('[data-room-toggle-disc]').forEach(btn => {
+          btn.onclick = () => {
+            const asgId = btn.dataset.roomToggleDisc;
+            if (String(workspace.openDiscussionId) === String(asgId)) {
+              workspace.openDiscussionId = null;
+              workspace.replyTarget = null;
+              draw(v);
+              return;
+            }
+            workspace.openDiscussionId = asgId;
+            workspace.replyTarget = null;
+            const q = (workspace.discSearch && workspace.discSearch[asgId]) || '';
+            roomAction(() => loadDiscussion(asgId, q));
+          };
+        });
+        document.querySelectorAll('[data-room-disc-search-form]').forEach(form => {
+          form.onsubmit = e => {
+            e.preventDefault();
+            const asgId = form.dataset.roomDiscSearchForm;
+            const q = String(new FormData(form).get('q') || '').trim();
+            workspace.discSearch = workspace.discSearch || {};
+            workspace.discSearch[asgId] = q;
+            roomAction(() => loadDiscussion(asgId, q));
+          };
+        });
+        document.querySelectorAll('[data-room-reply-asg]').forEach(btn => {
+          btn.onclick = () => {
+            const asgId = btn.dataset.roomReplyAsg;
+            const parentId = btn.dataset.roomReplyParent;
+            const thread = workspace.discussions && workspace.discussions[asgId];
+            const node = thread ? findDiscussionNode(thread.comments, parentId) : null;
+            if (!node) return;
+            workspace.replyTarget = {
+              assignmentId: asgId,
+              parentId: node.id,
+              authorName: node.author ? node.author.name : 'Member',
+              visibility: node.visibility,
+              recipientIds: (node.recipients || []).map(r => r.id)
+            };
+            draw(v);
+          };
+        });
+        document.querySelectorAll('[data-room-cancel-reply]').forEach(btn => {
+          btn.onclick = () => { workspace.replyTarget = null; draw(v); };
+        });
+        document.querySelectorAll('[data-room-disc-vis]').forEach(sel => {
+          sel.onchange = () => {
+            workspace.discVis = workspace.discVis || {};
+            workspace.discVis[sel.dataset.roomDiscVis] = sel.value;
+            draw(v);
+          };
+        });
+        document.querySelectorAll('[data-room-recip-chk]').forEach(chk => {
+          chk.onchange = () => refreshPreview(chk.dataset.roomRecipChk);
+        });
+        document.querySelectorAll('[data-room-priv-teacher]').forEach(btn => {
+          btn.onclick = () => {
+            const asgId = btn.dataset.roomPrivTeacher;
+            const form = document.querySelector(`[data-room-disc-form="${asgId}"]`);
+            if (!form) return;
+            form.querySelectorAll('[name="recipientIds"]').forEach(el => {
+              el.checked = String(el.value) === String(btn.dataset.teacherId);
+            });
+            refreshPreview(asgId);
+          };
+        });
+        document.querySelectorAll('[data-room-disc-form]').forEach(form => {
+          form.onsubmit = e => {
+            e.preventDefault();
+            const asgId = form.dataset.roomDiscForm;
+            const fd = new FormData(form);
+            const visibility = fd.get('visibility') || 'PUBLIC';
+            const recipientIds = visibility === 'PUBLIC' ? [] : fd.getAll('recipientIds').map(Number);
+            const parentId = workspace.replyTarget && String(workspace.replyTarget.assignmentId) === String(asgId)
+              ? Number(workspace.replyTarget.parentId)
+              : null;
+            const q = (workspace.discSearch && workspace.discSearch[asgId]) || '';
+            roomAction(async () => {
+              await post(`${path}/assignments/${asgId}/comments`, {
+                parentId,
+                text: String(fd.get('text') || '').trim(),
+                visibility,
+                recipientIds
+              });
+              workspace.replyTarget = null;
+              await Promise.all([loadDiscussion(asgId, q), refreshE12()]);
+            });
+          };
+        });
+        document.querySelectorAll('[data-room-del-comment]').forEach(btn => {
+          btn.onclick = () => {
+            const asgId = btn.dataset.roomDelAsg;
+            const q = (workspace.discSearch && workspace.discSearch[asgId]) || '';
+            roomAction(async () => {
+              await Api.del(`${path}/comments/${btn.dataset.roomDelComment}`, { queueable: false });
+              await Promise.all([loadDiscussion(asgId, q), refreshE12()]);
+            });
+          };
+        });
         if ($('#roomRoutineSection')) $('#roomRoutineSection').onchange = e => {
           workspace.routineSectionId = Number(e.target.value) || null;
           workspace.editSlotId = null;
@@ -2003,6 +2237,7 @@
     state.routine = null; state.subjects = []; state.noticesPage = null;
     state.assignmentsPage = null; state.formsPage = null;
     state.openCommentsId = null; state.commentsByAsg = {};
+    state.workspace = null; state.invitation = null;
     state.pendingAsgCount = null; state.openFormCount = null;
     state.assistantMessages = []; state.assistantError = '';
     state.assistantClarification = null;

@@ -24,6 +24,7 @@ public record ClassroomFeedItem(
         AttachmentSummary attachment,
         boolean completedOrSubmittedByMe,
         long completionCount,
+        long visibleCommentCount,
         List<SectionTag> sections,
         List<SubjectTag> subjects,
         String tagDisplay,

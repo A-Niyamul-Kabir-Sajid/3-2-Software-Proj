@@ -24,6 +24,13 @@ public class TeacherOnlyVisibility implements CommentVisibilityStrategy {
         if (viewer == null) {
             return false;
         }
+        if (!comment.getRecipients().isEmpty()) {
+            if (comment.getAuthor() != null && Objects.equals(comment.getAuthor().getId(), viewer.getId())) {
+                return true;
+            }
+            return comment.getRecipients().stream()
+                    .anyMatch(recipient -> Objects.equals(recipient.getId(), viewer.getId()));
+        }
         if (viewer.hasRole(RoleName.TEACHER) || viewer.hasRole(RoleName.ADMIN)) {
             return true;
         }

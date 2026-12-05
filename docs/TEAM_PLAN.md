@@ -222,6 +222,13 @@ Record implementation differences and acceptance evidence in the [multi-classroo
 - [x] Strict teacher authorship lock (`ClassroomAuthorshipGuard`) preventing CR edits or other teachers inspecting submissions.
 - [x] Classroom Polls (`/polls`) covering all 4 `ANONYMOUS`/`NAMED` × `AFTER_VOTE`/`AFTER_CLOSE` combinations (`PollVoterRecord` physically separate from nullable-voter `PollBallot`).
 - [x] Tests: 7 unit (`TagFormatterTest` + `ClassroomPollServiceTest`) + 7 integration (`ClassroomFeedAndTeachingIT` + `ClassroomPollControllerIT`).
+
+### E13 — Threaded public and private assignment discussions · **Dev2** · `feature/E13-threaded-discussions` · Status: **In review**
+
+- [x] Extended `Comment` (`parent_comment_id`, `classroom_id`, `comment_recipients`), `CommentVisibility.PRIVATE`, `PrivateVisibility`, and verified SQL migration `V013__threaded_comment_recipients.sql` backfilling legacy `TEACHER_ONLY` recipients.
+- [x] `ClassroomDiscussionService` & `ClassroomDiscussionController` (`/api/v1/classrooms/{roomId}/assignments/{id}/comments`, `/discussion/recipients`, `/comments/{id}`) with server-enforced narrowing (`public → private → narrower-private`; rejects `private → public` and added outsiders/teachers), membership revocation enforcement, and author-only cascade delete.
+- [x] Filtered `visibleCommentCount`, `visibleReplyCount`, and `?q=` discussion search per viewer (zero teacher-ownership bypass; verified `DocumentCollector` never indexes comments), plus threaded discussion UI in `frontend/js/app.js` with live "Who can read this" preview and one-click "Private to assignment teacher".
+- [x] Tests: 7 unit (`ClassroomDiscussionServiceTest`) + 5 integration (`ClassroomDiscussionControllerIT`).
 1. **E0** (blocks everything) →
 2. **E1** (security and core, which blocks every API epic) →
 3. **E2, E3, E4** in parallel (E6-S1/S2 Docker can start in parallel) →
