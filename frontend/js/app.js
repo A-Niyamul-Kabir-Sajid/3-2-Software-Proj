@@ -312,7 +312,7 @@
     const subjFilterOpts = `<option value="">All subjects</option><option value="__NONE__" ${workspace.feedNoSubject ? 'selected' : ''}>No subject</option>` + (meta.subjects || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSubjectId || '') ? 'selected' : ''}>${esc(s.code)} — ${esc(s.title)}</option>`).join('');
     const tagPicker = (name, label, options) => `<div class="tag-picker">
       <details><summary>${label}</summary><input type="search" placeholder="Find a tag" aria-label="Search ${label}">
-      <div class="tag-options">${options.map(([id, text]) => `<label><input type="checkbox" name="${name}" value="${id}"> ${esc(text)}</label>`).join('')}</div></details>
+      <div class="tag-options">${name === 'sectionIds' ? '<label><input type="checkbox" data-all-sections checked> All sections</label>' : ''}${options.map(([id, text]) => `<label><input type="checkbox" name="${name}" value="${id}"> ${esc(text)}</label>`).join('')}</div></details>
       <div class="selected-tags" aria-label="Selected ${label}"></div></div>`;
     const tagSecChecks = tagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]));
     const tagSubjChecks = tagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code]));
@@ -1923,12 +1923,18 @@
         const path = '/classrooms/' + state.workspace.room.id;
         const workspace = state.workspace;
         document.querySelectorAll('.tag-picker').forEach(picker => {
-          const choices = [...picker.querySelectorAll('input[type=checkbox]')];
+          const choices = [...picker.querySelectorAll('input[type=checkbox][name]')];
+          const all = picker.querySelector('[data-all-sections]');
           picker.querySelector('input[type=search]').oninput = event => {
             const query = event.target.value.toLowerCase().trim();
             choices.forEach(input => input.parentElement.hidden = !input.parentElement.textContent.toLowerCase().includes(query));
           };
-          picker.onchange = () => {
+          picker.onchange = event => {
+            if (all && event?.target === all) choices.forEach(input => input.checked = false);
+            if (all) all.checked = !choices.some(input => input.checked);
+            picker.querySelector('summary').textContent = all
+              ? (all.checked ? 'All sections' : 'Sections (' + choices.filter(input => input.checked).length + ')')
+              : 'Subjects';
             const chips = picker.querySelector('.selected-tags');
             chips.replaceChildren();
             choices.filter(input => input.checked).forEach(input => {
@@ -1939,6 +1945,7 @@
               chips.append(chip);
             });
           };
+          picker.onchange();
         });
         const refreshNotices = async query => {
           const result = await Api.get(path + '/notices?q=' + encodeURIComponent(query));
