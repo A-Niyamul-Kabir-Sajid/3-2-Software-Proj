@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 
 import edu.kuet.classsync.auth.CurrentUserProvider;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.notice.dto.NoticeRequest;
 import edu.kuet.classsync.notice.dto.NoticeResponse;
 import edu.kuet.classsync.notice.entity.Notice;
@@ -28,6 +29,7 @@ class NoticeServiceTest {
 
     @Mock NoticeRepository noticeRepository;
     @Mock CurrentUserProvider currentUser;
+    @Mock BusinessMetrics businessMetrics;
     @InjectMocks NoticeService service;
 
     private static User user(long id, RoleName role) {
@@ -114,5 +116,6 @@ class NoticeServiceTest {
         assertThat(res.title()).isEqualTo("Exam");
         assertThat(res.pinned()).isTrue();
         assertThat(res.author().id()).isEqualTo(5L);
+        verify(businessMetrics).noticeCreated();
     }
 }

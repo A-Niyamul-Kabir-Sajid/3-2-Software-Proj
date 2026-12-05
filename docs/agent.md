@@ -62,7 +62,7 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E4 | Group Chat & Notifications | Dev3 | `feature/E4-chat` | Not done |
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
-| E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
+| E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | In progress |
 | E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | Not done |
 
 ## 5. Test count tracker
@@ -83,3 +83,4 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 - E3: `SubjectService.delete` now checks both `routine_slots` and `assignments`; `PostFactory` moved to `common.pattern`; `CommentVisibilityConfig` wires `Map<CommentVisibility, CommentVisibilityStrategy>`; local file uploads store under `app.upload.dir` (20MB servlet limit, 10MB `FileSizeValidator`, `CloudStorageFactory` stubbed for future S3).
 - E5: Assistant Q&A uses a Gemini `LlmClient` adapter or deterministic no-key fallback and on-demand keyword retrieval from notices, published assignments, and routines. Rule-based commands create persisted pending actions; only their creator can confirm/cancel/undo, with CR/Teacher role checks on mutations and source-backed replies in the frontend.
 - E5-S4/S6: focused tests cover action parsing and clarification, routine command undo, lifecycle conflicts, notice creation/undo, role enforcement, and the controller routes.
+- E7: Actuator/Micrometer, protected Prometheus scraping, and provisioned Prometheus/Grafana configs are implemented. The Docker Compose stack and Fly.io config are in this branch; external deployment verification awaits project-owner provisioning. E4 chat metrics await integrating the E4 service.
