@@ -9,8 +9,13 @@ public interface AssistantActionRepository extends JpaRepository<AssistantAction
 
     List<AssistantAction> findAllByCreatedByAndStatusOrderByCreatedAtDesc(User createdBy, ActionStatus status);
 
+    List<AssistantAction> findAllByClassroomIdAndCreatedByAndStatusOrderByCreatedAtDesc(
+            Long classroomId, User createdBy, ActionStatus status);
+
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     Optional<AssistantAction> findLockedById(Long id);
 
     Optional<AssistantAction> findByIdAndCreatedBy(Long id, User createdBy);
+
+    Optional<AssistantAction> findByIdAndClassroomId(Long id, Long classroomId);
 }

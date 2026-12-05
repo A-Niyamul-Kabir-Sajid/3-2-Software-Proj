@@ -1,0 +1,653 @@
+package edu.kuet.classsync.rag.classroom;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.kuet.classsync.assignment.entity.Assignment;
+import edu.kuet.classsync.assignment.repository.AssignmentRepository;
+import edu.kuet.classsync.classroom.ClassroomMember;
+import edu.kuet.classsync.classroom.ClassroomMemberRepository;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationRepository;
+import edu.kuet.classsync.comment.repository.CommentRepository;
+import edu.kuet.classsync.form.entity.ClassForm;
+import edu.kuet.classsync.form.repository.ClassFormRepository;
+import edu.kuet.classsync.notice.repository.NoticeRepository;
+import edu.kuet.classsync.rag.action.AssistantActionRepository;
+import edu.kuet.classsync.routine.entity.RoutineException;
+import edu.kuet.classsync.routine.entity.RoutineExceptionType;
+import edu.kuet.classsync.routine.entity.RoutineSlot;
+import edu.kuet.classsync.routine.history.RoutineChanges;
+import edu.kuet.classsync.routine.repository.RoutineExceptionRepository;
+import edu.kuet.classsync.routine.repository.RoutineSlotRepository;
+import edu.kuet.classsync.support.IntegrationTest;
+import edu.kuet.classsync.support.TestAuthHelper;
+import edu.kuet.classsync.user.entity.RoleName;
+import edu.kuet.classsync.user.entity.User;
+import edu.kuet.classsync.user.repository.RoleRepository;
+import edu.kuet.classsync.user.repository.UserRepository;
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+@IntegrationTest
+@TestPropertySource(properties = "LLM_API_KEY=")
+class ClassroomAssistantControllerIT {
+
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        @Primary
+        Clock testFixedClock() {
+            // Fixed Tuesday 2026-12-08 10:00 Asia/Dhaka so "Thursday" = 2026-12-10 and "Friday at 5" = 2026-12-11 17:00
+            return Clock.fixed(Instant.parse("2026-12-08T04:00:00Z"), ZoneId.of("UTC"));
+        }
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired TestAuthHelper auth;
+    @Autowired UserRepository userRepository;
+    @Autowired RoleRepository roleRepository;
+    @Autowired PasswordEncoder passwordEncoder;
+    @Autowired ClassroomMemberRepository memberRepository;
+    @Autowired ClassroomNotificationRepository notificationRepository;
+    @Autowired AssistantActionRepository actionRepository;
+    @Autowired RoutineExceptionRepository exceptionRepository;
+    @Autowired RoutineSlotRepository slotRepository;
+    @Autowired RoutineChanges routineChanges;
+    @Autowired CommentRepository commentRepository;
+    @Autowired AssignmentRepository assignmentRepository;
+    @Autowired ClassFormRepository formRepository;
+    @Autowired NoticeRepository noticeRepository;
+
+    @AfterEach
+    void cleanup() {
+        notificationRepository.deleteAll();
+        actionRepository.deleteAll();
+        routineChanges.deleteAll();
+        exceptionRepository.deleteAll();
+        slotRepository.deleteAll();
+        assignmentRepository.findAll().forEach(a -> commentRepository.clearParentsByAssignmentId(a.getId()));
+        commentRepository.deleteAll();
+        assignmentRepository.deleteAll();
+        formRepository.deleteAll();
+        noticeRepository.deleteAll();
+    }
+
+    @Test
+    void teacherCourseworkBatch_previewCancelConfirmIdempotentUndoAndRedo() throws Exception {
+        RoomFixture fx = createRoom();
+        long formId = createForm(fx.roomId(), fx.sadiaBearer(), "Lab Feedback Form", "https://forms.example/old");
+        long asgId = createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Lab 3 Assignment", "https://asg.example/old");
+        String base = "/api/v1/classrooms/" + fx.roomId() + "/assistant";
+
+        // 1. Preview leaves DB untouched and creates 0 notifications
+        String previewBody = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Set the form URL to https://forms.example/new, assignment URL to https://asg.example/new and deadline to Friday at 5.","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.timeZone").value("Asia/Dhaka"))
+                .andExpect(jsonPath("$.action.before.length()").value(2))
+                .andExpect(jsonPath("$.action.after[0].url").value("https://forms.example/new"))
+                .andExpect(jsonPath("$.action.after[1].url").value("https://asg.example/new"))
+                .andExpect(jsonPath("$.action.after[0].deadline").value(containsString("2026-12-11 17:00")))
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode previewNode = json.readTree(previewBody);
+        long firstActionId = previewNode.get("action").get("actionId").asLong();
+        String previewHash = previewNode.get("action").get("previewHash").asText();
+
+        assertThat(formRepository.findById(formId).orElseThrow().getUrl()).isEqualTo("https://forms.example/old");
+        assertThat(assignmentRepository.findById(asgId).orElseThrow().getLink()).isEqualTo("https://asg.example/old");
+        assertThat(notificationRepository.count()).isZero();
+
+        // 2. Cancel makes no changes and produces no notifications
+        mvc.perform(post(base + "/actions/" + firstActionId + "/cancel")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        assertThat(formRepository.findById(formId).orElseThrow().getUrl()).isEqualTo("https://forms.example/old");
+        assertThat(notificationRepository.count()).isZero();
+
+        // 3. Re-ask, confirm once -> updates both + 1 notification
+        String preview2 = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Set the form URL to https://forms.example/new, assignment URL to https://asg.example/new and deadline to Friday at 5.","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long actionId = json.readTree(preview2).get("action").get("actionId").asLong();
+        String hash2 = json.readTree(preview2).get("action").get("previewHash").asText();
+
+        mvc.perform(post(base + "/actions/" + actionId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(hash2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.idempotent").value(false))
+                .andExpect(jsonPath("$.notification.eventType").value("COURSEWORK_UPDATED"));
+
+        Instant expectedDue = ZonedDateTime.of(2026, 12, 11, 17, 0, 0, 0, ZoneId.of("Asia/Dhaka")).toInstant();
+        ClassForm updatedForm = formRepository.findById(formId).orElseThrow();
+        Assignment updatedAsg = assignmentRepository.findById(asgId).orElseThrow();
+        assertThat(updatedForm.getUrl()).isEqualTo("https://forms.example/new");
+        assertThat(updatedForm.getDeadline()).isEqualTo(expectedDue);
+        assertThat(updatedAsg.getLink()).isEqualTo("https://asg.example/new");
+        assertThat(updatedAsg.getDueAt()).isEqualTo(expectedDue);
+        assertThat(notificationRepository.count()).isEqualTo(1);
+
+        // 4. Confirm twice -> idempotent, still 1 notification
+        mvc.perform(post(base + "/actions/" + actionId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(hash2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.idempotent").value(true));
+        assertThat(notificationRepository.count()).isEqualTo(1);
+
+        // 5. Undo -> restores both + correction notification; Redo -> reapplies both
+        mvc.perform(post(base + "/actions/" + actionId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"))
+                .andExpect(jsonPath("$.notification.eventType").value("ACTION_REVERSED"));
+
+        assertThat(formRepository.findById(formId).orElseThrow().getUrl()).isEqualTo("https://forms.example/old");
+        assertThat(assignmentRepository.findById(asgId).orElseThrow().getLink()).isEqualTo("https://asg.example/old");
+
+        mvc.perform(post(base + "/actions/" + actionId + "/redo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+
+        assertThat(formRepository.findById(formId).orElseThrow().getUrl()).isEqualTo("https://forms.example/new");
+        assertThat(assignmentRepository.findById(asgId).orElseThrow().getLink()).isEqualTo("https://asg.example/new");
+    }
+
+    @Test
+    void teacherAmbiguityOwnershipPrivateThreadsAndCrossRoomIsolation() throws Exception {
+        RoomFixture fx = createRoom();
+        long sadiaAsg1 = createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Lab 1", "https://asg.example/1");
+        createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Lab 2", "https://asg.example/2");
+        long otherTeacherAsg = createPublishedAssignment(fx.roomId(), fx.otherTeacherBearer(), "Other Teacher Project", "https://other.example/p");
+
+        // Private E13 comment visible only to Sadia and Student A (excluding Student B & otherTeacher)
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assignments/" + sadiaAsg1 + "/comments")
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"text":"TopSecretPrivateThreadToken99","visibility":"PRIVATE","recipientIds":[%d]}"""
+                                .formatted(fx.sadia().getId())))
+                .andExpect(status().isCreated());
+
+        // Ambiguous prompt (2 Sadia assignments) asks for clarification
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Set the assignment URL to https://asg.example/updated"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CLARIFY"))
+                .andExpect(jsonPath("$.message").value(containsString("Lab 1")))
+                .andExpect(jsonPath("$.message").value(containsString("Lab 2")));
+
+        // CR cannot update Sadia's teacher-owned assignment through the assistant
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Set the \\"Lab 1\\" assignment URL to https://hijack.example/x"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CLARIFY"))
+                .andExpect(jsonPath("$.message").value(containsString("No editable assignment")));
+
+        // Sadia cannot touch OtherTeacher's assignment even by exact title
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Set the \\"Other Teacher Project\\" assignment URL to https://hijack.example/y"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CLARIFY"));
+        assertThat(assignmentRepository.findById(otherTeacherAsg).orElseThrow().getLink()).isEqualTo("https://other.example/p");
+
+        // Student B Q&A must NEVER leak private E13 comment text
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentBBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"TopSecretPrivateThreadToken99 Lab 1"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("ANSWER"))
+                .andExpect(jsonPath("$.message").value(not(containsString("TopSecretPrivateThreadToken99"))));
+
+        // Cross-room isolation: outsider in Room 2 gets 403 on Room 1 assistant and notifications
+        User outsider = auth.createUser(RoleName.CR);
+        String outsiderBearer = auth.bearer(outsider);
+        createRoomAsCr(outsiderBearer, "OtherRoom-" + shortId());
+
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, outsiderBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"When is Lab 1 due?"}"""))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/classrooms/" + fx.roomId() + "/notifications")
+                        .header(HttpHeaders.AUTHORIZATION, outsiderBearer))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void crCancelAndReschedule_singleOccurrenceVsRecurringAmbiguityConflictsAndE10History() throws Exception {
+        RoomFixture fx = createRoom();
+        long secBId = addSection(fx.roomId(), fx.crBearer(), "Section B");
+        long subjId = createSubject(fx.roomId(), fx.crBearer(), "CSE3200", "Software Design");
+        long slotAId = createSlot(fx.roomId(), fx.crBearer(), fx.secAId(), DayOfWeek.THURSDAY, "09:00", "10:00", "301", subjId, fx.sadia().getId());
+        createSlot(fx.roomId(), fx.crBearer(), secBId, DayOfWeek.THURSDAY, "11:00", "12:00", "302", subjId, fx.sadia().getId());
+        // Occupying slot at 12:00-13:00 in Section A to test overlap detection
+        createSlot(fx.roomId(), fx.crBearer(), fx.secAId(), DayOfWeek.THURSDAY, "12:00", "13:00", "303", subjId, fx.otherTeacher().getId());
+
+        String base = "/api/v1/classrooms/" + fx.roomId() + "/assistant";
+
+        // 1. 0 matches reports clearly
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Cancel Unknown ma'am's Thursday class"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("ANSWER"))
+                .andExpect(jsonPath("$.message").value(containsString("No matching class slot")));
+
+        // 2. 2 matches (Section A & B) -> CLARIFY
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Cancel Sadia ma'am's Thursday class"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CLARIFY"))
+                .andExpect(jsonPath("$.message").value(containsString("General")))
+                .andExpect(jsonPath("$.message").value(containsString("Section B")));
+
+        // 3. Specify Section (General) -> single occurrence cancel preview -> confirm twice -> 1 exception & 1 notification
+        String cancelPreview = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Cancel Sadia ma'am's Thursday class in section General"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.scope").value(containsString("ONE_OCCURRENCE (2026-12-10)")))
+                .andExpect(jsonPath("$.action.after.status").value("CANCELLED_ON_DATE"))
+                .andReturn().getResponse().getContentAsString();
+        long cancelId = json.readTree(cancelPreview).get("action").get("actionId").asLong();
+        String cancelHash = json.readTree(cancelPreview).get("action").get("previewHash").asText();
+
+        mvc.perform(post(base + "/actions/" + cancelId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(cancelHash)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"))
+                .andExpect(jsonPath("$.idempotent").value(false));
+
+        // Double confirm yields same single notification
+        mvc.perform(post(base + "/actions/" + cancelId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(cancelHash)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idempotent").value(true));
+
+        assertThat(notificationRepository.count()).isEqualTo(1);
+        RoutineException createdEx = exceptionRepository
+                .findBySlotIdAndExceptionDate(slotAId, java.time.LocalDate.of(2026, 12, 10))
+                .orElseThrow();
+        assertThat(createdEx.getType()).isEqualTo(RoutineExceptionType.CANCELLED);
+        // Recurring slot remains intact for next week
+        assertThat(slotRepository.findById(slotAId)).isPresent();
+
+        // Undo removes single-date exception; Redo restores it
+        mvc.perform(post(base + "/actions/" + cancelId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"));
+        assertThat(exceptionRepository.findBySlotIdAndExceptionDate(slotAId, java.time.LocalDate.of(2026, 12, 10))).isEmpty();
+
+        mvc.perform(post(base + "/actions/" + cancelId + "/redo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(exceptionRepository.findBySlotIdAndExceptionDate(slotAId, java.time.LocalDate.of(2026, 12, 10))).isPresent();
+
+        // 4. Reschedule without time -> CLARIFY; reschedule into occupied 12:00 slot -> CLARIFY overlap
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Reschedule Sadia ma'am's Thursday class in section General"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CLARIFY"))
+                .andExpect(jsonPath("$.message").value(containsString("new time")));
+
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Reschedule Sadia ma'am's Thursday class in section General to 12:00"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CLARIFY"))
+                .andExpect(jsonPath("$.message").value(containsString("overlaps")));
+
+        // 5. Recurring reschedule to 14:00 -> executes via SectionRoutineService + participates in E10 history
+        String recPreview = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Reschedule Sadia ma'am's recurring Thursday class in section General to 14:00"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.scope").value(containsString("RECURRING_TIMETABLE")))
+                .andReturn().getResponse().getContentAsString();
+        long recId = json.readTree(recPreview).get("action").get("actionId").asLong();
+        String recHash = json.readTree(recPreview).get("action").get("previewHash").asText();
+
+        mvc.perform(post(base + "/actions/" + recId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(recHash)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+
+        assertThat(slotRepository.findById(slotAId).orElseThrow().getStartTime())
+                .isEqualTo(java.time.LocalTime.of(14, 0));
+
+        // E10 history shows the assistant's recurring mutation
+        mvc.perform(get("/api/v1/classrooms/" + fx.roomId() + "/routine/history")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].slotId").value(slotAId))
+                .andExpect(jsonPath("$[0].state").value("APPLIED"));
+
+        // Assistant undo/redo transitions E10 history cleanly
+        mvc.perform(post(base + "/actions/" + recId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"));
+        assertThat(slotRepository.findById(slotAId).orElseThrow().getStartTime())
+                .isEqualTo(java.time.LocalTime.of(9, 0));
+
+        mvc.perform(post(base + "/actions/" + recId + "/redo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(slotRepository.findById(slotAId).orElseThrow().getStartTime())
+                .isEqualTo(java.time.LocalTime.of(14, 0));
+    }
+
+    @Test
+    void confirmationBindingConcurrentEditConflictRepreviewAndMembershipLoss() throws Exception {
+        RoomFixture fx = createRoom();
+        long asgId = createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Binding Assignment", "https://asg.example/v1");
+        String base = "/api/v1/classrooms/" + fx.roomId() + "/assistant";
+
+        String previewJson = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Set the \\"Binding Assignment\\" assignment URL to https://asg.example/v3"}"""))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long actionId = json.readTree(previewJson).get("action").get("actionId").asLong();
+        String hash1 = json.readTree(previewJson).get("action").get("previewHash").asText();
+
+        // Wrong user cannot confirm
+        mvc.perform(post(base + "/actions/" + actionId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(hash1)))
+                .andExpect(status().isForbidden());
+
+        // Wrong previewHash returns 409
+        mvc.perform(post(base + "/actions/" + actionId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"tampered-hash"}"""))
+                .andExpect(status().isConflict());
+
+        // Concurrent manual edit invalidates snapshot -> confirm returns 409, zero notification
+        Assignment live = assignmentRepository.findById(asgId).orElseThrow();
+        live.setLink("https://asg.example/manual-v2");
+        assignmentRepository.saveAndFlush(live);
+
+        mvc.perform(post(base + "/actions/" + actionId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(hash1)))
+                .andExpect(status().isConflict());
+        assertThat(notificationRepository.count()).isZero();
+
+        // Re-preview refreshes before/after + previewHash, then confirm succeeds
+        String repreviewJson = mvc.perform(post(base + "/actions/" + actionId + "/repreview")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.before[0].url").value("https://asg.example/manual-v2"))
+                .andExpect(jsonPath("$.after[0].url").value("https://asg.example/v3"))
+                .andReturn().getResponse().getContentAsString();
+        String hash2 = json.readTree(repreviewJson).get("previewHash").asText();
+        assertThat(hash2).isNotEqualTo(hash1);
+
+        // Loss of classroom membership blocks confirm even with valid hash
+        ClassroomMember sadiaMember = memberRepository.findByRoomIdAndUserId(fx.roomId(), fx.sadia().getId()).orElseThrow();
+        memberRepository.delete(sadiaMember);
+        memberRepository.flush();
+
+        mvc.perform(post(base + "/actions/" + actionId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"previewHash":"%s"}""".formatted(hash2)))
+                .andExpect(status().isForbidden());
+    }
+
+    // ---- Fixtures ----
+
+    private record RoomFixture(
+            long roomId, long secAId,
+            User cr, String crBearer,
+            User sadia, String sadiaBearer,
+            User otherTeacher, String otherTeacherBearer,
+            User studentA, String studentABearer,
+            User studentB, String studentBBearer) { }
+
+    private RoomFixture createRoom() throws Exception {
+        User cr = auth.createUser(RoleName.STUDENT);
+        String crBearer = auth.bearer(cr);
+        JsonNode room = createRoomAsCr(crBearer, "E14Room-" + shortId());
+        long roomId = room.get("id").asLong();
+        String studentKey = room.get("studentKey").asText();
+
+        String ws = mvc.perform(get("/api/v1/classrooms/" + roomId)
+                        .header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long secAId = json.readTree(ws).get("sections").get(0).get("id").asLong();
+
+        User sadia = createNamedUser("Sadia Rahman", RoleName.TEACHER);
+        String sadiaBearer = auth.bearer(sadia);
+        inviteAndRedeemTeacher(roomId, crBearer, sadiaBearer);
+
+        User otherTeacher = createNamedUser("Kamal Uddin", RoleName.TEACHER);
+        String otherBearer = auth.bearer(otherTeacher);
+        inviteAndRedeemTeacher(roomId, crBearer, otherBearer);
+
+        User studentA = createNamedUser("Ana Student", RoleName.STUDENT);
+        String studentABearer = auth.bearer(studentA);
+        joinAndApprove(roomId, studentKey, crBearer, studentA, studentABearer);
+
+        User studentB = createNamedUser("Ben Student", RoleName.STUDENT);
+        String studentBBearer = auth.bearer(studentB);
+        joinAndApprove(roomId, studentKey, crBearer, studentB, studentBBearer);
+
+        return new RoomFixture(
+                roomId, secAId, cr, crBearer, sadia, sadiaBearer,
+                otherTeacher, otherBearer, studentA, studentABearer, studentB, studentBBearer);
+    }
+
+    private User createNamedUser(String name, RoleName role) {
+        return userRepository.save(User.builder()
+                .name(name)
+                .email(role.name().toLowerCase() + "-" + UUID.randomUUID() + "@test.local")
+                .passwordHash(passwordEncoder.encode(TestAuthHelper.PASSWORD))
+                .role(roleRepository.findByName(role).orElseThrow())
+                .build());
+    }
+
+    private JsonNode createRoomAsCr(String bearer, String name) throws Exception {
+        String body = mvc.perform(post("/api/v1/classrooms")
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"%s","role":"CR"}""".formatted(name)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(body);
+    }
+
+    private void inviteAndRedeemTeacher(long roomId, String crBearer, String teacherBearer) throws Exception {
+        String inviteJson = mvc.perform(post("/api/v1/classrooms/" + roomId + "/teacher-invite")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String token = json.readTree(inviteJson).get("token").asText();
+        mvc.perform(post("/api/v1/classrooms/teacher-invite/redeem")
+                        .header(HttpHeaders.AUTHORIZATION, teacherBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"key":"%s"}""".formatted(token)))
+                .andExpect(status().isOk());
+    }
+
+    private void joinAndApprove(long roomId, String studentKey, String crBearer, User student, String studentBearer)
+            throws Exception {
+        mvc.perform(post("/api/v1/classrooms/join")
+                        .header(HttpHeaders.AUTHORIZATION, studentBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"key":"%s"}""".formatted(studentKey)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/classrooms/" + roomId + "/requests/" + student.getId() + "/approve")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isNoContent());
+    }
+
+    private long addSection(long roomId, String crBearer, String name) throws Exception {
+        mvc.perform(post("/api/v1/classrooms/" + roomId + "/sections")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"%s"}""".formatted(name)))
+                .andExpect(status().isCreated());
+        String ws = mvc.perform(get("/api/v1/classrooms/" + roomId)
+                        .header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        for (JsonNode s : json.readTree(ws).get("sections")) {
+            if (name.equals(s.get("name").asText())) {
+                return s.get("id").asLong();
+            }
+        }
+        throw new IllegalStateException("Section not found: " + name);
+    }
+
+    private long createSubject(long roomId, String crBearer, String code, String title) throws Exception {
+        String res = mvc.perform(post("/api/v1/classrooms/" + roomId + "/routine/subjects")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code":"%s","title":"%s","teacherIds":[]}""".formatted(code + shortId(), title)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(res).get("id").asLong();
+    }
+
+    private long createSlot(long roomId, String crBearer, long sectionId, DayOfWeek day,
+                            String start, String end, String room, long subjectId, long teacherId) throws Exception {
+        String res = mvc.perform(post("/api/v1/classrooms/" + roomId + "/routine/slots")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sectionId":%d,"day":"%s","startTime":"%s","endTime":"%s","room":"%s","subjectId":%d,"teacherId":%d}"""
+                                .formatted(sectionId, day.name(), start, end, room, subjectId, teacherId)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(res).get("id").asLong();
+    }
+
+    private long createForm(long roomId, String bearer, String title, String url) throws Exception {
+        String res = mvc.perform(post("/api/v1/classrooms/" + roomId + "/forms")
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title":"%s","url":"%s"}""".formatted(title, url)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(res).get("id").asLong();
+    }
+
+    private long createPublishedAssignment(long roomId, String bearer, String title, String link) throws Exception {
+        String created = mvc.perform(post("/api/v1/classrooms/" + roomId + "/assignments")
+                        .header(HttpHeaders.AUTHORIZATION, bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title":"%s","description":"Desc","link":"%s"}""".formatted(title, link)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long asgId = json.readTree(created).get("id").asLong();
+        mvc.perform(post("/api/v1/classrooms/" + roomId + "/assignments/" + asgId + "/publish")
+                        .header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk());
+        return asgId;
+    }
+
+    private static String shortId() {
+        return UUID.randomUUID().toString().substring(0, 6);
+    }
+}

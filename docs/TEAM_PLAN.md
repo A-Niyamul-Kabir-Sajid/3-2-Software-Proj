@@ -229,6 +229,14 @@ Record implementation differences and acceptance evidence in the [multi-classroo
 - [x] `ClassroomDiscussionService` & `ClassroomDiscussionController` (`/api/v1/classrooms/{roomId}/assignments/{id}/comments`, `/discussion/recipients`, `/comments/{id}`) with server-enforced narrowing (`public → private → narrower-private`; rejects `private → public` and added outsiders/teachers), membership revocation enforcement, and author-only cascade delete.
 - [x] Filtered `visibleCommentCount`, `visibleReplyCount`, and `?q=` discussion search per viewer (zero teacher-ownership bypass; verified `DocumentCollector` never indexes comments), plus threaded discussion UI in `frontend/js/app.js` with live "Who can read this" preview and one-click "Private to assignment teacher".
 - [x] Tests: 7 unit (`ClassroomDiscussionServiceTest`) + 5 integration (`ClassroomDiscussionControllerIT`).
+
+### E14 — AI-assisted classroom changes · **Dev2** · `feature/E14-ai-classroom-changes` · Status: **In review**
+
+- [x] Classroom-scoped Q&A (`DocumentCollector.collectForClassroom`) excluding comments and other teachers' drafts, plus `V014__classroom_assistant_and_notifications.sql` extending `assistant_actions` and adding `classroom_notifications`.
+- [x] Teacher batch coursework updates (`ClassroomIntentParser` + `ClassroomAssistantService`) with ambiguity/date clarification, timezone-aware before/after previews, and strict `ClassroomAuthorshipGuard` enforcement via `ClassroomCourseworkService`.
+- [x] CR routine cancel & reschedule (`SINGLE_OCCURRENCE` via `RoutineException` vs `RECURRING_TIMETABLE` via `SectionRoutineService` + E10 `RoutineHistory`) with 0/2+ match handling, overlap checks, and cross-section teacher conflict warnings.
+- [x] Version-bound confirmation (`previewHash` + target version snapshots returning `409` with `/repreview`), idempotent confirm retries, undo/redo, durable deduplicated `ClassroomNotification` records, and workspace assistant + notifications UI in `frontend/js/app.js`.
+- [x] Tests: 6 unit (`ClassroomIntentParserTest`) + 4 integration (`ClassroomAssistantControllerIT`).
 1. **E0** (blocks everything) →
 2. **E1** (security and core, which blocks every API epic) →
 3. **E2, E3, E4** in parallel (E6-S1/S2 Docker can start in parallel) →

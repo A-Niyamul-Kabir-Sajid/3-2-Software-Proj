@@ -69,14 +69,16 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E11 | Section routines and selective copy | Dev2 | `feature/E11-section-routines` | Done |
 | E12 | Shared classroom feed, teacher workspace, tags, references & polls | Dev2 | `feature/E12-classroom-feed` | In review |
 | E13 | Threaded public and private assignment discussions | Dev2 | `feature/E13-threaded-discussions` | In review |
+| E14 | AI-assisted classroom changes | Dev2 | `feature/E14-ai-classroom-changes` | In review |
 
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 93 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 64 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 99 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 68 |
 
 ## 6. Notes / decisions log
+- E14: Classroom-scoped AI assistant (`/api/v1/classrooms/{roomId}/assistant/**`) and durable deduplicated notifications (`classroom_notifications`, `GET /api/v1/classrooms/{roomId}/notifications`, `V014__classroom_assistant_and_notifications.sql`). Supports grounded classroom Q&A (`DocumentCollector.collectForClassroom` excludes comments and other teachers' drafts), teacher coursework URL/deadline batch updates via `ClassroomCourseworkService` + `ClassroomAuthorshipGuard`, and CR single-occurrence (`RoutineException`) vs recurring (`SectionRoutineService` + E10 `RoutineHistory`) class cancel/reschedule with overlap/conflict previews. Confirmations bind to creator, `roomId`, SHA-256 `previewHash`, and target version snapshots (`409` on concurrent edits with `/repreview`, idempotent retries, and undo/redo).
 - E13: Threaded classroom assignment discussions (`parent_comment_id`, `classroom_id`, `comment_recipients`, `CommentVisibility.PRIVATE`, `PrivateVisibility` strategy). Private reply narrowing enforced server-side in `ClassroomDiscussionService` (rejects `PRIVATE` → `PUBLIC`, rejects adding outsiders/unincluded teachers, rejects replying to invisible parents); assignment teacher ownership never grants implicit access to private threads addressed to others. Removed/unapproved classroom members immediately lose access. `V013__threaded_comment_recipients.sql` explicitly backfills legacy `TEACHER_ONLY` comments into `comment_recipients`; filtered `visibleReplyCount`, search (`?q=`), and assignment `visibleCommentCount` prevent hidden reply leaks, and `DocumentCollector` never indexes comments.
 - E12: Classroom-scoped shared feed, personal My Teaching view, multi-section/0..N-subject tags (`TagFormatter`), typed cross-post references (`PostReferenceService` hiding archived/inaccessible target titles), `AssignmentStatus.ARCHIVED`, classroom file upload (`validateFileOnly`), strict teacher-author lock (`ClassroomAuthorshipGuard` blocks CR & other teachers from mutating or viewing submissions on teacher posts), and classroom polls (`Poll`, `PollOption`, `PollVoterRecord` separate from nullable-voter `PollBallot`) covering all 4 `ANONYMOUS`/`NAMED` × `AFTER_VOTE`/`AFTER_CLOSE` combinations.
 - E11: Section-scoped routine (`classroom_id`, `section_id` on `routine_slots`; `routine_exceptions` for dated `CANCELLED`/`RESCHEDULED` overrides), cross-section teacher conflict flags, section+week caching in `CachingRoutineServiceProxy` (`invalidateSection`/`invalidateRoom`), and atomic `RoutineCopyRequest` (`WEEK|DAY|SLOTS`) sharing one E10 `operationId` for grouped undo/redo. Legacy `/api/v1/routine` filters `classroom IS NULL` so E2/E9/E10 compatibility is preserved.
