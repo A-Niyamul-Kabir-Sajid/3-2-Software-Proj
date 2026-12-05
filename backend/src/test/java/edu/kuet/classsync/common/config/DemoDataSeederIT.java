@@ -53,16 +53,32 @@ class DemoDataSeederIT {
                     assertThat(passwordEncoder.matches(DemoDataSeeder.DEMO_PASSWORD, u.getPasswordHash())).isTrue();
                 });
         assertThat(userRepository.findByEmail(DemoDataSeeder.CR_EMAIL)).get()
-                .matches(u -> u.hasRole(RoleName.CR));
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.CR)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Rafsun Riasat");
+                });
         assertThat(userRepository.findByEmail(DemoDataSeeder.TEACHER_EMAIL)).get()
-                .matches(u -> u.hasRole(RoleName.TEACHER));
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.TEACHER)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Waliul Sir");
+                });
+        assertThat(userRepository.findByEmail(DemoDataSeeder.NABIL_TEACHER_EMAIL)).get()
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.TEACHER)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Nabil Faiyaz Sadi Sir");
+                });
+        assertThat(userRepository.findByEmail(DemoDataSeeder.SHAOWN_TEACHER_EMAIL)).get()
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.TEACHER)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Shaown Sir");
+                });
         assertThat(userRepository.findByEmail(DemoDataSeeder.STUDENT1_EMAIL)).get()
                 .matches(u -> u.hasRole(RoleName.STUDENT));
         assertThat(userRepository.findByEmail(DemoDataSeeder.STUDENT2_EMAIL)).get()
                 .matches(u -> u.hasRole(RoleName.STUDENT));
 
-        assertThat(subjectRepository.count()).isEqualTo(3);
-        assertThat(routineSlotRepository.count()).isEqualTo(6);
+        assertThat(subjectRepository.count()).isEqualTo(11);
+        assertThat(routineSlotRepository.count()).isEqualTo(50);
         assertThat(noticeRepository.count()).isEqualTo(3);
         assertThat(assignmentRepository.count()).isEqualTo(3);
         assertThat(assignmentRepository.findAllByStatus(AssignmentStatus.PUBLISHED)).hasSize(2);
@@ -75,8 +91,8 @@ class DemoDataSeederIT {
         demoDataSeeder.run(new DefaultApplicationArguments());
 
         assertThat(userRepository.count()).isEqualTo(usersBefore);
-        assertThat(subjectRepository.count()).isEqualTo(3);
-        assertThat(routineSlotRepository.count()).isEqualTo(6);
+        assertThat(subjectRepository.count()).isEqualTo(11);
+        assertThat(routineSlotRepository.count()).isEqualTo(50);
         assertThat(noticeRepository.count()).isEqualTo(3);
         assertThat(assignmentRepository.count()).isEqualTo(3);
         assertThat(submissionRepository.count()).isEqualTo(1);
@@ -94,6 +110,7 @@ class DemoDataSeederIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
                 .andExpect(jsonPath("$.user.email").value(DemoDataSeeder.CR_EMAIL))
+                .andExpect(jsonPath("$.user.name").value("Rafsun Riasat"))
                 .andExpect(jsonPath("$.user.roles[0]").value("CR"));
     }
 }

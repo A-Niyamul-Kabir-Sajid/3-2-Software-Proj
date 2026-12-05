@@ -43,12 +43,13 @@ td b{display:block;font-weight:600}td span{color:var(--mut)}td[contenteditable=t
 input,textarea,select,select.in{flex:1;min-width:0;width:100%;max-width:100%;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:14px;padding:11px 16px;font:inherit;font-size:.88rem}
 select option{background:#1e0b09;color:var(--txt)}
 code{background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:.82rem;color:var(--txt)}
-dialog{background:#1a0907;color:var(--txt);border:1px solid var(--line);border-radius:var(--r);padding:20px;max-width:560px;width:90%}
+dialog{margin:auto;background:#1a0907;color:var(--txt);border:1px solid var(--line);border-radius:var(--r);padding:24px;max-width:540px;width:90%}
 dialog::backdrop{background:rgba(0,0,0,.65)}
 .confirm{margin-top:8px;padding:10px;border:1px dashed #ff8a1f;border-radius:12px;font-size:.82rem}
 .confirm .row{margin-top:8px}
 .comment{font-size:.78rem;color:var(--mut);margin-top:6px;border-left:2px solid #ff8a1f;padding-left:8px}
 .comment.priv{border-color:#ffd24d}.comment.priv::before{content:"🔒 Teacher only · "}
+.comment.priv-room{border-color:#ffd24d}
 .hero-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:18px 0}
 .hide,[hidden]{display:none!important}
 @media(max-width:700px){.msg{max-width:90%}.top{padding:10px 14px}}

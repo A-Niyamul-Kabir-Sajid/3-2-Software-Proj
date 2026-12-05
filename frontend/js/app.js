@@ -175,7 +175,7 @@
     const meId = String(Api.user()?.id || '');
     const isPrivate = node.visibility !== 'PUBLIC';
     const audienceLabel = isPrivate
-      ? `Private · Visible to: ${(node.recipients || []).map(r => esc(r.name)).join(', ')}`
+      ? `🔒 Private · Visible to: ${(node.recipients || []).map(r => esc(r.name)).join(', ')}`
       : 'Public to classroom';
     const replyBadge = node.visibleReplyCount > 0
       ? `<span class="tag">${node.visibleReplyCount} ${node.visibleReplyCount === 1 ? 'reply' : 'replies'}</span>`
@@ -187,7 +187,7 @@
         </div>`
       : '';
     return `<div style="margin-top:8px">
-      <div class="comment ${isPrivate ? 'priv' : ''}">
+      <div class="comment ${isPrivate ? 'priv-room' : ''}">
         <div class="row-wrap" style="justify-content:space-between;align-items:center">
           <span><b>${esc(node.author ? node.author.name : 'Member')}</b> <span class="tag">${esc(node.author ? node.author.role : '')}</span></span>
           <span class="sub">${audienceLabel} ${replyBadge}</span>
@@ -897,6 +897,7 @@
               <button class="btn ghost sm" type="button" id="switchRoom">← Switch classroom</button>
               <span class="tag on" style="margin:0">${esc(room.role)}</span>
             </div>
+            <button class="btn sm danger" type="button" id="leaveCurrentRoom">Leave classroom</button>
           </div>
           <h1>${esc(room.name)}</h1>
           ${state.error ? `<p class="err" role="alert">${esc(state.error)}</p>` : ''}
@@ -953,7 +954,13 @@
             <h2 style="margin:0">${esc(room.name)}</h2>
             <span class="tag ${room.approved ? 'on' : ''}" style="margin:0">${room.approved ? esc(room.role) : 'Waiting for CR approval'}</span>
           </div>
-          ${room.approved ? `<div><button class="btn sm" type="button" data-open-room="${room.id}">Open classroom</button></div>` : ''}
+          <div class="row-wrap" style="margin-top:0">
+            ${room.approved ? `<button class="btn sm" type="button" data-open-room="${room.id}">Open classroom</button>` : ''}
+            <button class="btn sm ${room.approved ? 'danger' : 'ghost'}" type="button"
+              data-leave-room="${room.id}" data-leave-name="${esc(room.name)}"
+              data-leave-role="${esc(room.role)}" data-leave-tc="${room.teacherCreator ? '1' : '0'}"
+              data-leave-pending="${room.approved ? '0' : '1'}">${room.approved ? 'Leave classroom' : 'Withdraw request'}</button>
+          </div>
           ${room.studentKey ? `<p style="margin:0">Student join key: <code>${esc(room.studentKey)}</code></p>
             <form data-appoint="${room.id}" class="row" style="margin-top:0">
               <input name="email" type="email" aria-label="Member email" placeholder="Member email" required>
@@ -1939,6 +1946,13 @@
           if (window.ChatSocket) window.ChatSocket.closeRoom();
           state.workspace = null; state.invitation = null; loadPage(v);
         };
+        if ($('#leaveCurrentRoom')) $('#leaveCurrentRoom').onclick = () => openLeaveDialog({
+          roomId: workspace.room.id,
+          roomName: workspace.room.name,
+          role: workspace.room.role,
+          teacherCreator: Boolean(workspace.room.teacherCreator),
+          pending: false
+        });
         $('#selectSection').onsubmit = e => {
           e.preventDefault();
           workspace.routineSectionId = Number(e.target.section.value) || null;
@@ -2595,7 +2609,68 @@
       document.querySelectorAll('[data-appoint]').forEach(form => {
         form.onsubmit = e => { e.preventDefault(); submit(`/classrooms/${form.dataset.appoint}/representatives`, Object.fromEntries(new FormData(form)), 'CR role granted.'); };
       });
+      document.querySelectorAll('[data-leave-room]').forEach(btn => {
+        btn.onclick = () => openLeaveDialog({
+          roomId: btn.dataset.leaveRoom,
+          roomName: btn.dataset.leaveName,
+          role: btn.dataset.leaveRole,
+          teacherCreator: btn.dataset.leaveTc === '1',
+          pending: btn.dataset.leavePending === '1'
+        });
+      });
     }
+    const openLeaveDialog = ({ roomId, roomName, role, teacherCreator, pending }) => {
+      const needsHandoverOption = !pending && (role === 'CR' || teacherCreator);
+      const policyText = pending
+        ? `Withdraw your pending join request for ${roomName}. You can request again later with the student join key.`
+        : role === 'CR'
+          ? `Leaving ${roomName} immediately revokes your classroom access. If you are the only CR and other members remain, appoint a successor CR below. If you own Google Drive storage, Drive will switch to CR handover required.`
+          : role === 'TEACHER'
+            ? `Leaving ${roomName} revokes your classroom access while preserving your published assignments, forms, and routine slots.${teacherCreator ? ' Because you created this classroom, appoint a CR if you are the sole manager.' : ''}`
+            : `Leaving ${roomName} removes your classroom membership immediately. Rejoining later requires a student join key and CR approval.`;
+      const panel = document.createElement('dialog');
+      panel.id = 'leaveRoomDialog';
+      panel.innerHTML = `<form method="dialog" class="stack" id="leaveRoomForm">
+        <h2 style="margin:0">${pending ? 'Withdraw join request' : 'Leave classroom'} — ${esc(roomName)}</h2>
+        <p style="margin:0">${esc(policyText)}</p>
+        ${needsHandoverOption ? `<label>Successor CR email (required if only CR)
+          <input name="successorEmail" type="email" placeholder="Approved student email to promote to CR" style="margin-top:6px">
+        </label>` : ''}
+        <p class="err" id="leaveRoomErr" role="alert" style="margin:0"></p>
+        <div class="row-wrap" style="justify-content:flex-end">
+          <button class="btn sm ghost" type="button" id="leaveRoomCancel">Cancel</button>
+          <button class="btn sm danger" type="submit" id="leaveRoomConfirm">${pending ? 'Withdraw request' : 'Confirm leave'}</button>
+        </div>
+      </form>`;
+      document.body.append(panel);
+      panel.onclose = () => panel.remove();
+      panel.querySelector('#leaveRoomCancel').onclick = () => panel.close();
+      const form = panel.querySelector('#leaveRoomForm');
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const errEl = panel.querySelector('#leaveRoomErr');
+        const btn = panel.querySelector('#leaveRoomConfirm');
+        errEl.textContent = '';
+        btn.disabled = true;
+        try {
+          const rawEmail = String(new FormData(form).get('successorEmail') || '').trim();
+          const body = rawEmail ? { successorEmail: rawEmail } : {};
+          const res = await Api.post(`/classrooms/${roomId}/leave`, body, { queueable: false });
+          panel.close();
+          if (window.ChatSocket) window.ChatSocket.closeRoom();
+          state.workspace = null;
+          state.invitation = null;
+          state.error = '';
+          state.statusMsg = (res && res.message) || `Left ${roomName}.`;
+          if (currentPage() === 'classrooms') await loadPage('classrooms');
+          else draw(currentPage());
+        } catch (ex) {
+          errEl.textContent = fmtErr(ex);
+          btn.disabled = false;
+        }
+      };
+      panel.showModal();
+    };
     const on = (sel, fn) => { const e = $(sel); if (e) e.addEventListener('click', fn); };
     if (v === 'routine') bindRoutine(on);
     if (v === 'notices') bindNotices(on);
