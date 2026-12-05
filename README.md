@@ -261,7 +261,7 @@ Full request/response schemas, query parameters, error codes, and `curl` example
 
 ---
 
-## Quick Run & Tests *(expanded in E8-S4 & E8-S5)*
+## Run Locally
 
 - **Tests (H2 in-memory, no DB required):** `cd backend && mvn clean verify` (currently **115 tests**: 74 unit + 41 integration)
 - **Backend (PostgreSQL):** configure env vars from the root [`.env.example`](.env.example) (`DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, optional `LLM_API_KEY`) and run `cd backend && mvn spring-boot:run` → `http://localhost:8080`
