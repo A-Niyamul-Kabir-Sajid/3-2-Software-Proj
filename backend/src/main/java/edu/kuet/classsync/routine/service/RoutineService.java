@@ -203,6 +203,7 @@ public class RoutineService {
 
     private void checkOverlap(DayOfWeek day, LocalTime start, LocalTime end, Long excludeSlotId) {
         boolean overlaps = routineSlotRepository.findByDay(day).stream()
+                .filter(existing -> existing.getClassroom() == null)
                 .filter(existing -> !Objects.equals(existing.getId(), excludeSlotId))
                 .anyMatch(existing -> existing.overlaps(start, end));
         if (overlaps) {

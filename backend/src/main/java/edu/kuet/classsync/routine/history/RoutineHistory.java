@@ -30,6 +30,11 @@ public class RoutineHistory {
         Long room = jdbc.queryForObject("select id from classroom where legacy_marker='original' for update", Long.class);
         return new Context(room, current.get().getId());
     }
+
+    public Context lock(Long roomId) {
+        Long room = jdbc.queryForObject("select id from classroom where id=? for update", Long.class, roomId);
+        return new Context(room, current.get().getId());
+    }
     private String encode(RoutineSlotRequest value) {
         try { return value == null ? null : json.writeValueAsString(value); }
         catch (JsonProcessingException e) { throw new IllegalStateException(e); }
@@ -39,11 +44,16 @@ public class RoutineHistory {
         catch (JsonProcessingException e) { throw new IllegalStateException(e); }
     }
     public void record(Context ctx, Long slot, RoutineSlotRequest before, RoutineSlotRequest after) {
+        record(ctx, null, slot, before, after, null);
+    }
+
+    public void record(Context ctx, Long sectionId, Long slot, RoutineSlotRequest before, RoutineSlotRequest after, String summary) {
         for (RoutineChange entry : changes.findBySlotIdAndStateOrderByIdAsc(slot, RoutineChange.State.UNDONE))
             entry.state = RoutineChange.State.SUPERSEDED;
         RoutineChange entry = new RoutineChange();
         entry.operationId = transactionId();
-        entry.roomId=ctx.room(); entry.actorId=ctx.actor(); entry.slotId=slot;
+        entry.roomId=ctx.room(); entry.actorId=ctx.actor(); entry.sectionId=sectionId; entry.slotId=slot;
+        entry.summary=summary;
         entry.beforeJson=encode(before); entry.afterJson=encode(after);
         changes.save(entry);
     }
@@ -70,6 +80,9 @@ public class RoutineHistory {
     public List<Preview> list(Context ctx) {
         return changes.findByRoomIdAndActorIdOrderByIdDesc(ctx.room(),ctx.actor()).stream().map(this::preview).toList();
     }
+    public List<RoutineChange> listEntities(Context ctx) {
+        return changes.findByRoomIdAndActorIdOrderByIdDesc(ctx.room(), ctx.actor());
+    }
     public RoutineChange latest(Context ctx) {
         return changes.findFirstByRoomIdAndActorIdAndStateOrderByIdDesc(ctx.room(),ctx.actor(),RoutineChange.State.APPLIED)
             .orElseThrow(() -> new ConflictException("Nothing to undo"));
@@ -88,5 +101,9 @@ public class RoutineHistory {
     public void restore(Long id, RoutineSlotRequest s) {
         jdbc.update("insert into routine_slots(id,day_of_week,start_time,end_time,room,subject_id,teacher_id,created_at,updated_at) values(?,?,?,?,?,?,?,current_timestamp,current_timestamp)",
             id,s.day().name(),s.startTime(),s.endTime(),s.room(),s.subjectId(),s.teacherId());
+    }
+    public void restore(Long id, Long roomId, Long sectionId, RoutineSlotRequest s) {
+        jdbc.update("insert into routine_slots(id,classroom_id,section_id,day_of_week,start_time,end_time,room,subject_id,teacher_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,current_timestamp,current_timestamp)",
+            id,roomId,sectionId,s.day().name(),s.startTime(),s.endTime(),s.room(),s.subjectId(),s.teacherId());
     }
 }

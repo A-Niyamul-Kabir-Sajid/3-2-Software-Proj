@@ -111,6 +111,44 @@ public class ClassroomService {
         rooms.findLockedById(roomId).orElseThrow().studentKey = java.util.UUID.randomUUID().toString();
     }
 
+    public ClassroomMember requireMember(Long roomId) {
+        return manager(roomId);
+    }
+
+    public ClassroomMember requireCrMember(Long roomId) {
+        ClassroomMember actor = manager(roomId);
+        if (actor.role != RoleName.CR) throw new ForbiddenOperationException("Classroom CR required");
+        return actor;
+    }
+
+    public ClassSection requireSection(Long roomId, Long sectionId) {
+        return sections.findByIdAndRoomId(sectionId, roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("ClassSection", sectionId));
+    }
+
+    public List<ClassSection> listSections(Long roomId) {
+        return sections.findByRoomIdOrderById(roomId);
+    }
+
+    public List<User> listTeachers(Long roomId) {
+        java.util.LinkedHashMap<Long, User> byId = new java.util.LinkedHashMap<>();
+        for (ClassroomMember m : members.findByRoomIdAndApprovedTrueOrderById(roomId)) {
+            if (m.role == RoleName.TEACHER || m.user.hasRole(RoleName.TEACHER)) {
+                byId.put(m.user.getId(), m.user);
+            }
+        }
+        return List.copyOf(byId.values());
+    }
+
+    public boolean isRoomTeacher(Long roomId, User user) {
+        if (user.hasRole(RoleName.TEACHER)) {
+            return true;
+        }
+        return members.findByRoomIdAndUserId(roomId, user.getId())
+                .filter(m -> m.approved && m.role == RoleName.TEACHER)
+                .isPresent();
+    }
+
     ClassroomMember manager(Long roomId) {
         return members.findByRoomIdAndUserId(roomId, current.get().getId())
                 .filter(m -> m.approved).orElseThrow(() -> new ForbiddenOperationException("Classroom membership required"));

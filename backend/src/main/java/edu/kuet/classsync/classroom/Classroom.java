@@ -26,4 +26,6 @@ public class Classroom extends BaseEntity {
         this.creator = creator;
         this.studentKey = UUID.randomUUID().toString();
     }
+
+    public String getName() { return name; }
 }

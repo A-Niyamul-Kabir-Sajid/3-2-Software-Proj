@@ -47,6 +47,8 @@ Room-scoped content is being introduced by resource type. Room notices support p
 
 **Pass when** A and B can show different Thursdays, copying selected slots leaves the source untouched, and undo restores the destination exactly.
 
+**E11 implementation note (`feature/E11-section-routines`, Status: In review).** Added `classroom_id` & `section_id` to `RoutineSlot` (legacy `/api/v1/routine` keeps filtering `classroom IS NULL`), `RoutineException` (`CANCELLED`/`RESCHEDULED` on `routine_exceptions`) for single-date overrides, cross-section `TeacherConflict` flags, section+week cache entries in `CachingRoutineServiceProxy` (`invalidateSection` / `invalidateRoom`), `ClassroomRoutineController` (`/api/v1/classrooms/{roomId}/routine/**`), and frontend section routine / copy preview / action history UI in `frontend/js/app.js`. Atomic `executeCopy` (`WEEK|DAY|SLOTS`) shares a single E10 `operationId` so undo restores replaced destination slots and deletes copied slots together while leaving unrelated sections unaffected. Verified with 6 unit tests (`SectionRoutineServiceTest`) and 6 integration tests (`ClassroomRoutineControllerIT`), all passing in the 131-test `mvn -B -o clean verify` suite.
+
 ### 4. E12 — Shared classroom feed, teacher workspace, tags and references
 
 1. Extend existing notice, assignment, form and attachment services. Add a classroom feed and **My teaching** view for the teacher's own coursework and responses. Keep draft, published, closed and archived states where relevant. Enforce author rules for changes through every entry point.

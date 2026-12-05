@@ -1,5 +1,7 @@
 package edu.kuet.classsync.routine.entity;
 
+import edu.kuet.classsync.classroom.ClassSection;
+import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.common.entity.BaseEntity;
 import edu.kuet.classsync.subject.entity.Subject;
 import edu.kuet.classsync.user.entity.User;
@@ -14,10 +16,18 @@ import jakarta.persistence.Table;
 import java.time.DayOfWeek;
 import java.time.LocalTime;
 
-/** Weekly class routine slot linking a subject and an optional assigned teacher. */
+/** Weekly class routine slot linking a subject and an optional assigned teacher (scoped by classroom & section in E11). */
 @Entity
 @Table(name = "routine_slots")
 public class RoutineSlot extends BaseEntity {
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "classroom_id")
+    private Classroom classroom;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "section_id")
+    private ClassSection section;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "day_of_week", nullable = false, length = 16)
@@ -44,6 +54,13 @@ public class RoutineSlot extends BaseEntity {
 
     public RoutineSlot(DayOfWeek day, LocalTime startTime, LocalTime endTime,
                        String room, Subject subject, User teacher) {
+        this(null, null, day, startTime, endTime, room, subject, teacher);
+    }
+
+    public RoutineSlot(Classroom classroom, ClassSection section, DayOfWeek day, LocalTime startTime,
+                       LocalTime endTime, String room, Subject subject, User teacher) {
+        this.classroom = classroom;
+        this.section = section;
         this.day = day;
         this.startTime = startTime;
         this.endTime = endTime;
@@ -55,6 +72,14 @@ public class RoutineSlot extends BaseEntity {
     public boolean overlaps(LocalTime otherStart, LocalTime otherEnd) {
         return startTime.isBefore(otherEnd) && endTime.isAfter(otherStart);
     }
+
+    public Classroom getClassroom() { return classroom; }
+
+    public void setClassroom(Classroom classroom) { this.classroom = classroom; }
+
+    public ClassSection getSection() { return section; }
+
+    public void setSection(ClassSection section) { this.section = section; }
 
     public DayOfWeek getDay() { return day; }
 

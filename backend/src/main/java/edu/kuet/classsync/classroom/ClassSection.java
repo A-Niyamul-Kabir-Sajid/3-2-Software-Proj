@@ -17,4 +17,8 @@ public class ClassSection extends BaseEntity {
         this.room = room;
         this.name = name;
     }
+
+    public Classroom getRoom() { return room; }
+
+    public String getName() { return name; }
 }

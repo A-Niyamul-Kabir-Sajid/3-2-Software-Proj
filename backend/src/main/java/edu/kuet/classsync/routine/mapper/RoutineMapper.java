@@ -52,11 +52,11 @@ public final class RoutineMapper {
                 toTeacherSummary(slot.getTeacher()));
     }
 
-    private static SubjectSummary toSubjectSummary(Subject subject) {
+    public static SubjectSummary toSubjectSummary(Subject subject) {
         return new SubjectSummary(subject.getId(), subject.getCode(), subject.getTitle());
     }
 
-    private static TeacherSummary toTeacherSummary(User teacher) {
+    public static TeacherSummary toTeacherSummary(User teacher) {
         return teacher == null ? null : new TeacherSummary(teacher.getId(), teacher.getName());
     }
 }

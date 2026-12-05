@@ -66,14 +66,16 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In review |
 | E9 | Classroom membership and onboarding | Unassigned | `feature/E9-classroom-membership` | In progress |
 | E10 | Durable routine history, preview, undo and redo | Unassigned | Local work on the E9 baseline | Implemented and tested locally |
+| E11 | Section routines and selective copy | Dev2 | `feature/E11-section-routines` | In review |
 
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 73 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 46 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 79 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 52 |
 
 ## 6. Notes / decisions log
+- E11: Section-scoped routine (`classroom_id`, `section_id` on `routine_slots`; `routine_exceptions` for dated `CANCELLED`/`RESCHEDULED` overrides), cross-section teacher conflict flags, section+week caching in `CachingRoutineServiceProxy` (`invalidateSection`/`invalidateRoom`), and atomic `RoutineCopyRequest` (`WEEK|DAY|SLOTS`) sharing one E10 `operationId` for grouped undo/redo. Legacy `/api/v1/routine` filters `classroom IS NULL` so E2/E9/E10 compatibility is preserved.
 - E10: clean Maven verification passed on the E9 baseline. Regression checks include stable IDs after delete/restore, a retried reversal, redo, cross-user refusal, conflicting edits and loss of membership. See Routine → Action history. Section routine copies are scheduled for E11.
 - E9 local acceptance passed: clean Maven verification, PostgreSQL V009 demo-data rehearsal and two-user Edge approval flow. Production roster, backup, restored-copy rehearsal and release are outstanding.
 - E9 compatibility: legacy content routes require an approved membership in the migrated classroom. New rooms expose scoped modules only. See the E9 compatibility decision and V009 SQL migration before rollout.

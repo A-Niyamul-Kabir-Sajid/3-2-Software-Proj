@@ -93,9 +93,9 @@
     ApiError,
     get: (p) => send('GET', p),
     post: (p, b, opts) => send('POST', p, b, opts),
-    put: (p, b) => send('PUT', p, b),
-    patch: (p, b) => send('PATCH', p, b),
-    del: (p) => send('DELETE', p),
+    put: (p, b, opts) => send('PUT', p, b, opts),
+    patch: (p, b, opts) => send('PATCH', p, b, opts),
+    del: (p, opts) => send('DELETE', p, undefined, opts),
     upload: (p, formData) => send('POST', p, formData),
     async download(path, fallbackName) {
       const target = path.startsWith('http')
