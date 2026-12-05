@@ -146,7 +146,7 @@
     </div>`;
   };
 
-  const titles = { home: 'Home', routine: 'Routine', notices: 'Notices', assignments: 'Assignments', forms: 'Forms', chat: 'Chat', assistant: 'AI Assistant' };
+  const titles = { classrooms: 'My classrooms', home: 'Home', routine: 'Routine', notices: 'Notices', assignments: 'Assignments', forms: 'Forms', chat: 'Chat', assistant: 'AI Assistant' };
 
   function flattenRoutineSlots(routine) {
     if (!routine || !Array.isArray(routine.days)) return [];
@@ -304,6 +304,44 @@
   }
 
   const views = {
+    classrooms() {
+      const workspace = state.workspace;
+      if (workspace) {
+        const { room, sections, selectedSection } = workspace;
+        const options = sections.map(s => `<option value="${s.id}" ${s.id === selectedSection ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+        return `<button class="btn ghost" id="switchRoom">Switch classroom</button>
+          <h1>${esc(room.name)}</h1><p>${esc(room.role)}</p>
+          <h2>Classroom notices</h2>
+          <form id="searchRoomNotices"><input aria-label="Search notices" name="q" value="${esc(workspace.query || '')}"><button>Search</button></form>
+          ${(workspace.notices || []).map(n => `<article class="card"><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></article>`).join('') || '<p>No notices found.</p>'}
+          ${['CR', 'TEACHER'].includes(room.role) ? '<form id="publishRoomNotice"><input name="title" aria-label="Notice title" required maxlength="150"><textarea name="body" aria-label="Notice text" maxlength="5000"></textarea><button>Publish notice</button></form>' : ''}
+          ${state.error ? `<p role="alert">${esc(state.error)}</p>` : ''}
+          <form id="selectSection"><label>My section <select name="section" required><option value="">Choose a section</option>${options}</select></label>
+          <button class="btn">Save section</button></form>
+          ${room.role === 'CR' || room.teacherCreator ? '<form id="addSection"><input name="name" placeholder="New section name" aria-label="New section name" maxlength="100" required><button class="btn">Add section</button></form>' : ''}
+          ${room.role === 'CR' ? `<h2>Invitations</h2><p>Student key: <code>${esc(room.studentKey)}</code></p><button id="rotateKey">Replace student key</button>
+            <button id="issueInvite">Create teacher link (24 hours)</button><button id="revokeInvite">Revoke teacher link</button>
+            ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}`;
+      }
+      const rooms = (state.classrooms || []).map(room => {
+        const requests = (room.requests || []).map(u => `<p>${esc(u.name)} (${esc(u.email)})
+          <button class="btn sm" data-approve="${u.id}" data-room="${room.id}">Accept</button></p>`).join('');
+        return `<article class="card"><h2>${esc(room.name)}</h2>
+          <p>${room.approved ? esc(room.role) : 'Waiting for CR approval'}</p>
+          ${room.approved ? `<button class="btn" data-open-room="${room.id}">Open classroom</button>` : ''}
+          ${room.studentKey ? `<p>Student join key: <code>${esc(room.studentKey)}</code></p>
+            <form data-appoint="${room.id}"><input name="email" type="email" aria-label="Member email" placeholder="Member email" required>
+            <button class="btn">Appoint CR</button></form>` : ''}
+          ${room.role === 'CR' ? `<h3>Join requests</h3>${requests || 'No pending requests'}` : ''}</article>`;
+      }).join('');
+      return `<h1>My classrooms</h1>${state.error ? `<p role="alert">${esc(state.error)}</p>` : ''}
+        ${new URL(location.href).searchParams.has('teacherInvite') ? '<button class="btn" id="acceptTeacher">Accept teacher invitation</button>' : ''}
+        <form class="card" id="createRoom"><h2>Create classroom</h2><input name="name" aria-label="Classroom name" placeholder="Classroom name" maxlength="100" required>
+        <select name="role" aria-label="Creator role"><option value="CR">As CR</option><option value="TEACHER">As teacher</option></select>
+        <button class="btn">Create</button></form>
+        <form class="card" id="joinRoom"><h2>Join as student</h2><input name="key" aria-label="Classroom key" placeholder="Classroom key" required>
+        <button class="btn">Request to join</button></form><button class="btn ghost" id="refreshRooms">Refresh memberships</button>${rooms}`;
+    },
     auth() {
       const reg = state.authMode === 'register';
       return `<div class="auth-wrap"><h1>${reg ? 'Create your <em>account</em>' : 'Welcome <em>back</em>'}</h1>
@@ -362,7 +400,7 @@
       <p class="sub">Weekly schedule (${routine.totalSlots} slots). ${isCr() ? 'CR can edit slots or undo the last change.' : 'View only.'}</p>
       ${isCr() ? `<div class="row-wrap">
         <button class="btn" type="button" id="toggleEdit">${ed ? 'Close editor' : 'Routine editor'}</button>
-        <button class="btn ghost" type="button" id="undoRoutine">Undo last change</button>
+        <button class="btn ghost" type="button" id="undoRoutine">Action history</button>
       </div>` : ''}
       ${state.error ? `<p class="err" style="margin-top:10px" role="alert">${esc(state.error)}</p>` : ''}
       ${state.statusMsg ? `<p class="ok-msg" style="margin-top:10px">${esc(state.statusMsg)}</p>` : ''}
@@ -525,8 +563,8 @@
   let activePage = null;
 
   function currentPage() {
-    const page = location.hash.slice(1) || 'home';
-    return views[page] ? page : 'home';
+    const page = location.hash.slice(1) || 'classrooms';
+    return state.workspace?.room.legacy && Object.hasOwn(titles, page) ? page : 'classrooms';
   }
 
   async function fetchHomeData() {
@@ -597,7 +635,16 @@
     state.loading = true;
     state.error = '';
     draw(v);
-    if (v === 'home') await fetchHomeData();
+    if (v === 'classrooms') {
+      const account = Api.user()?.id;
+      try {
+        const rooms = await Api.get('/classrooms');
+        await Promise.all(rooms.filter(r => r.role === 'CR').map(async r => {
+          r.requests = await Api.get(`/classrooms/${r.id}/requests`);
+        }));
+        if (Api.user()?.id === account) state.classrooms = rooms;
+      } catch (ex) { state.error = fmtErr(ex); }
+    } else if (v === 'home') await fetchHomeData();
     else if (v === 'routine') await fetchRoutineData();
     else if (v === 'notices') await fetchNoticesData();
     else if (v === 'assignments') await fetchAssignmentsData();
@@ -608,7 +655,8 @@
 
   function draw(v) {
     renderSession();
-    $('#nav').innerHTML = Object.keys(titles).map(k => `<a href="#${k}" class="${k === v ? 'on' : ''}">${titles[k]}</a>`).join('');
+    const navigation = state.workspace?.room.legacy ? Object.keys(titles) : ['classrooms'];
+    $('#nav').innerHTML = navigation.map(k => `<a href="#${k}" class="${k === v ? 'on' : ''}">${titles[k]}</a>`).join('');
     $('#view').innerHTML = views[v]();
     bind(v);
     const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
@@ -617,6 +665,9 @@
   function render() {
     renderSession();
     if (!Api.isLoggedIn()) {
+      state.classrooms = [];
+      state.workspace = null;
+      state.invitation = null;
       activePage = null;
       $('#nav').innerHTML = '';
       $('#view').innerHTML = views.auth();
@@ -648,9 +699,34 @@
       state.error = '';
       state.statusMsg = '';
       try {
-        const res = await Api.post('/routine/undo');
-        if (res && res.queued) state.statusMsg = 'Undo queued offline — will sync when online.';
-        else { state.routine = res; state.statusMsg = 'Reverted last routine change.'; }
+        const changes = await Api.get('/routine/history');
+        const panel = document.createElement('dialog');
+        const describe = s => s ? `${s.day} ${s.startTime}–${s.endTime}, room ${s.room}, subject #${s.subjectId}, teacher ${s.teacherId ?? 'unassigned'}` : 'No slot';
+        const groups = new Map();
+        for (const change of changes) {
+          if (!groups.has(change.operationId)) groups.set(change.operationId, []);
+          groups.get(change.operationId).push(change);
+        }
+        panel.innerHTML = '<h2>Your routine changes</h2>' + ([...groups.values()].map(group => {
+          const c = group[0];
+          return `<article>${group.map(row => `<p>Slot #${row.slotId}: ${esc(describe(row.before))} → ${esc(describe(row.after))}</p>`).join('')}
+          ${c.state === 'SUPERSEDED' ? 'Replaced by a new edit' : `<button data-change="${c.id}">${c.state === 'UNDONE' ? 'Redo' : 'Undo'}</button>`}</article>`
+        }).join('') || '<p>No changes yet.</p>') + '<form method="dialog"><button>Close</button></form>';
+        document.body.append(panel);
+        panel.onclose = () => panel.remove();
+        panel.querySelectorAll('[data-change]').forEach(button => {
+          button.onclick = async () => {
+            button.disabled = true;
+            const c = changes.find(item => String(item.id) === button.dataset.change);
+            try {
+              state.routine = await Api.post(`/routine/history/${c.id}/${c.state === 'UNDONE' ? 'redo' : 'undo'}`, { revision: c.revision }, { queueable: false });
+            } catch (ex) { state.error = fmtErr(ex); }
+            panel.close();
+            draw('routine');
+          };
+        });
+        panel.showModal();
+        return;
       } catch (ex) {
         state.error = fmtErr(ex);
       }
@@ -1143,6 +1219,86 @@
   }
 
   function bind(v) {
+    if (v === 'classrooms') {
+      const roomAction = async action => {
+        const account = Api.user()?.id;
+        try { await action(); }
+        catch (ex) { state.error = fmtErr(ex); }
+        if (Api.isLoggedIn() && Api.user()?.id === account && currentPage() === v) draw(v);
+        else { state.workspace = null; state.invitation = null; }
+      };
+      const post = (path, body) => Api.post(path, body, { queueable: false });
+      if (state.workspace) {
+        const path = '/classrooms/' + state.workspace.room.id;
+        const workspace = state.workspace;
+        const refreshNotices = async query => {
+          const result = await Api.get(path + '/notices?q=' + encodeURIComponent(query));
+          workspace.notices = result.content;
+          workspace.query = query;
+        };
+        $('#searchRoomNotices').onsubmit = e => {
+          e.preventDefault(); roomAction(() => refreshNotices(new FormData(e.target).get('q')));
+        };
+        if ($('#publishRoomNotice')) $('#publishRoomNotice').onsubmit = e => {
+          e.preventDefault();
+          const body = Object.fromEntries(new FormData(e.target));
+          roomAction(async () => { await post(path + '/notices', body); await refreshNotices(''); });
+        };
+        const update = async (suffix, body) => {
+          await post(path + suffix, body);
+          Object.assign(workspace, await Api.get(path));
+          state.error = '';
+        };
+        $('#switchRoom').onclick = () => { state.workspace = null; state.invitation = null; loadPage(v); };
+        $('#selectSection').onsubmit = e => { e.preventDefault(); roomAction(() => update('/sections/' + e.target.section.value + '/select')); };
+        if ($('#addSection')) $('#addSection').onsubmit = e => {
+          e.preventDefault(); roomAction(() => update('/sections', Object.fromEntries(new FormData(e.target))));
+        };
+        if ($('#issueInvite')) {
+          $('#issueInvite').onclick = () => roomAction(async () => {
+            const invite = await post(path + '/teacher-invite');
+            const url = new URL(location.href);
+            url.searchParams.set('teacherInvite', invite.token);
+            url.hash = 'classrooms';
+            state.invitation = url.href;
+          });
+          $('#revokeInvite').onclick = () => roomAction(async () => { await update('/teacher-invite/revoke'); state.invitation = null; });
+          $('#rotateKey').onclick = () => roomAction(() => update('/student-key/rotate'));
+        }
+        return;
+      }
+      document.querySelectorAll('[data-open-room]').forEach(btn => {
+        btn.onclick = () => roomAction(async () => {
+          const path = '/classrooms/' + btn.dataset.openRoom;
+          const workspace = await Api.get(path);
+          workspace.notices = (await Api.get(path + '/notices')).content;
+          state.workspace = workspace;
+          state.error = '';
+        });
+      });
+      if ($('#acceptTeacher')) $('#acceptTeacher').onclick = () => roomAction(async () => {
+        const url = new URL(location.href);
+        await post('/classrooms/teacher-invite/redeem', { key: url.searchParams.get('teacherInvite') });
+        url.searchParams.delete('teacherInvite');
+        history.replaceState(null, '', url);
+        await loadPage(v);
+      });
+      const submit = async (path, body) => {
+        try {
+          await Api.post(path, body, { queueable: false });
+          if (currentPage() === v) await loadPage(v);
+        } catch (ex) { state.error = fmtErr(ex); if (currentPage() === v) draw(v); }
+      };
+      $('#refreshRooms').onclick = () => loadPage(v);
+      $('#createRoom').onsubmit = e => { e.preventDefault(); submit('/classrooms', Object.fromEntries(new FormData(e.target))); };
+      $('#joinRoom').onsubmit = e => { e.preventDefault(); submit('/classrooms/join', Object.fromEntries(new FormData(e.target))); };
+      document.querySelectorAll('[data-approve]').forEach(btn => {
+        btn.onclick = () => submit(`/classrooms/${btn.dataset.room}/requests/${btn.dataset.approve}/approve`);
+      });
+      document.querySelectorAll('[data-appoint]').forEach(form => {
+        form.onsubmit = e => { e.preventDefault(); submit(`/classrooms/${form.dataset.appoint}/representatives`, Object.fromEntries(new FormData(form))); };
+      });
+    }
     const on = (sel, fn) => { const e = $(sel); if (e) e.addEventListener('click', fn); };
     if (v === 'routine') bindRoutine(on);
     if (v === 'notices') bindNotices(on);
@@ -1170,7 +1326,7 @@
         state.asgStatus = defaultStatusTab();
         state.formStatus = defaultStatusTab();
         state.authMode = 'login';
-        location.hash = '#home'; render();
+        location.hash = '#classrooms'; render();
       } catch (ex) {
         err.textContent = fmtErr(ex);
       } finally { btn.disabled = false; }

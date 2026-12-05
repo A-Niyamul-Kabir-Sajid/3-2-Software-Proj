@@ -10,8 +10,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const isApi = new URL(e.request.url).pathname.includes('/api/');
   if (isApi) {
-    // never cache authenticated API responses across users; just fall back to cache when offline
-    e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+    // Membership and private data must be checked against the current session.
+    e.respondWith(fetch(e.request, { cache: 'no-store' }));
     return;
   }
   // network-first so new deploys show up immediately; cached shell is the offline fallback

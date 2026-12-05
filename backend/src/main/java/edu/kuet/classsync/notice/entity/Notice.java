@@ -14,6 +14,17 @@ import jakarta.persistence.Table;
 @Table(name = "notices")
 public class Notice extends BaseEntity {
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "classroom_id")
+    private edu.kuet.classsync.classroom.Classroom classroom;
+
+    public boolean isLegacy() { return classroom == null; }
+
+    public Notice(String title, String body, boolean pinned, User author, edu.kuet.classsync.classroom.Classroom classroom) {
+        this(title, body, pinned, author);
+        this.classroom = classroom;
+    }
+
     @Column(nullable = false, length = 150)
     private String title;
 

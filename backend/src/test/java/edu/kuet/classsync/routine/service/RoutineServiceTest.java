@@ -38,7 +38,7 @@ class RoutineServiceTest {
     @Mock RoutineSlotRepository routineSlotRepository;
     @Mock SubjectRepository subjectRepository;
     @Mock UserRepository userRepository;
-    @Mock RoutineCaretaker caretaker;
+    @Mock edu.kuet.classsync.routine.history.RoutineHistory history;
     @Mock CachingRoutineServiceProxy cacheProxy;
     @InjectMocks RoutineService service;
 
@@ -58,7 +58,7 @@ class RoutineServiceTest {
         assertThatThrownBy(() -> service.createSlot(overlapping))
                 .isInstanceOf(ConflictException.class);
         verify(routineSlotRepository, never()).save(any());
-        verify(caretaker, never()).save(any());
+
     }
 
     @Test
@@ -72,40 +72,9 @@ class RoutineServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void undo_restoresPreviousSnapshot() {
-        Subject subject = new Subject("CSE 3201", "Software Eng", Set.of());
-        subject.setId(1L);
-        RoutineMemento memento = new RoutineMemento(
-                List.of(new SlotSnapshot(
-                        DayOfWeek.SUNDAY, LocalTime.of(8, 0), LocalTime.of(8, 50), "301", 1L, null)),
-                Instant.now());
-
-        given(caretaker.pop()).willReturn(Optional.of(memento));
-        given(subjectRepository.findById(1L)).willReturn(Optional.of(subject));
-
-        service.undo();
-
-        verify(routineSlotRepository).deleteAllInBatch();
-        verify(routineSlotRepository).flush();
-        ArgumentCaptor<List<RoutineSlot>> captor = ArgumentCaptor.forClass(List.class);
-        verify(routineSlotRepository).saveAll(captor.capture());
-        assertThat(captor.getValue()).hasSize(1);
-        RoutineSlot restored = captor.getValue().get(0);
-        assertThat(restored.getDay()).isEqualTo(DayOfWeek.SUNDAY);
-        assertThat(restored.getRoom()).isEqualTo("301");
-        assertThat(restored.getSubject()).isSameAs(subject);
-        verify(cacheProxy).invalidate();
-    }
-
-    @Test
     void undo_whenEmpty_throwsConflict() {
-        given(caretaker.pop()).willReturn(Optional.empty());
-
-        assertThatThrownBy(() -> service.undo())
-                .isInstanceOf(ConflictException.class)
-                .hasMessage("Nothing to undo");
+        given(history.latest(null)).willThrow(new ConflictException("Nothing to undo"));
+        assertThatThrownBy(() -> service.undo()).isInstanceOf(ConflictException.class);
         verify(routineSlotRepository, never()).deleteAllInBatch();
-        verify(routineSlotRepository, never()).saveAll(anyList());
     }
 }

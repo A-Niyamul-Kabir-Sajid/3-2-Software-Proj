@@ -64,14 +64,20 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
 | E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
 | E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In review |
+| E9 | Classroom membership and onboarding | Unassigned | `feature/E9-classroom-membership` | In progress |
+| E10 | Durable routine history, preview, undo and redo | Unassigned | Local work on the E9 baseline | Implemented and tested locally |
 
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
 | Unit tests (service layer) | ≥ 20 (aim 25) | 73 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 44 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 46 |
 
 ## 6. Notes / decisions log
+- E10: clean Maven verification passed on the E9 baseline. Regression checks include stable IDs after delete/restore, a retried reversal, redo, cross-user refusal, conflicting edits and loss of membership. See Routine → Action history. Section routine copies are scheduled for E11.
+- E9 local acceptance passed: clean Maven verification, PostgreSQL V009 demo-data rehearsal and two-user Edge approval flow. Production roster, backup, restored-copy rehearsal and release are outstanding.
+- E9 compatibility: legacy content routes require an approved membership in the migrated classroom. New rooms expose scoped modules only. See the E9 compatibility decision and V009 SQL migration before rollout.
+- E9: classroom approval gates the room workspace and its notice feed. A student key requests admission; a teacher invitation grants room-specific teaching access. See the [implementation notes and release gates](epics/MULTI_CLASSROOM_PLAN.md).
 - Roles are `ADMIN`, `CR`, `TEACHER`, `STUDENT`, the guideline's ADMIN/SELLER/BUYER adapted to the class domain.
 - Dev1 reviews all PRs. Dev2 reviews Dev1's own PRs, because GitHub blocks self-approval.
 - Tests run on H2 (`test` profile). Dev and prod run on PostgreSQL.
