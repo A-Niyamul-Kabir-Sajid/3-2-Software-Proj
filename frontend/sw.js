@@ -14,7 +14,9 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
     return;
   }
+  // network-first so new deploys show up immediately; cached shell is the offline fallback
   e.respondWith(fetch(e.request).then(res => {
-    const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+    return res;
   }).catch(() => caches.match(e.request).then(hit => hit || caches.match('index.html'))));
 });

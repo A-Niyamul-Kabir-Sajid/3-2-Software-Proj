@@ -306,7 +306,7 @@
   const views = {
     auth() {
       const reg = state.authMode === 'register';
-      return `<h1>${reg ? 'Create your <em>account</em>' : 'Welcome <em>back</em>'}</h1>
+      return `<div class="auth-wrap"><h1>${reg ? 'Create your <em>account</em>' : 'Welcome <em>back</em>'}</h1>
       <p class="sub">${reg ? 'Students and CRs can register here. Teachers are added by the admin.' : 'Log in to see your routine, notices and assignments.'}</p>
       <form id="authForm" class="card auth" novalidate>
         ${reg ? '<input name="name" placeholder="Full name" autocomplete="name" required maxlength="100">' : ''}
@@ -316,7 +316,7 @@
         <p class="err" id="authErr" role="alert"></p>
         <button class="btn" type="submit">${reg ? 'Register' : 'Log in'}</button>
         <button class="btn ghost" type="button" id="authSwitch">${reg ? 'I already have an account' : 'Create an account'}</button>
-      </form>`;
+      </form></div>`;
     },
     home() {
       const notices = (state.noticesPage && state.noticesPage.content) || [];
