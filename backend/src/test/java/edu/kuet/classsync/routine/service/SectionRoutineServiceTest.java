@@ -14,6 +14,7 @@ import edu.kuet.classsync.classroom.ClassSection;
 import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomService;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationService;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.routine.dto.CopyScope;
 import edu.kuet.classsync.routine.dto.RoutineCopyPreview;
@@ -54,6 +55,7 @@ class SectionRoutineServiceTest {
     @Mock SubjectRepository subjectRepository;
     @Mock UserRepository userRepository;
     @Mock RoutineHistory history;
+    @Mock ClassroomNotificationService notificationService;
 
     CachingRoutineServiceProxy cacheProxy;
     SectionRoutineService service;
@@ -69,7 +71,8 @@ class SectionRoutineServiceTest {
     void setUp() {
         cacheProxy = new CachingRoutineServiceProxy(mock(RoutineQueryService.class));
         service = new SectionRoutineService(
-                classrooms, slotRepository, exceptionRepository, subjectRepository, userRepository, history, cacheProxy);
+                classrooms, slotRepository, exceptionRepository, subjectRepository, userRepository,
+                history, cacheProxy, notificationService);
 
         room = mock(Classroom.class);
         lenient().when(room.getId()).thenReturn(1L);

@@ -876,7 +876,7 @@ public class ClassroomAssistantService {
                     type == RoutineExceptionType.RESCHEDULED ? payload.afterRoom() : null,
                     type == RoutineExceptionType.RESCHEDULED ? payload.teacherId() : null,
                     "Assistant action #" + action.getId());
-            RoutineExceptionResponse res = routineService.upsertException(roomId, payload.slotId(), req);
+            RoutineExceptionResponse res = routineService.upsertException(roomId, payload.slotId(), req, false);
             exceptionRepository.flush();
             RoutineException savedEx = exceptionRepository.findByIdAndClassroomId(res.id(), roomId).orElseThrow();
             RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
@@ -897,7 +897,7 @@ public class ClassroomAssistantService {
                         payload.afterRoom(),
                         payload.subjectId(),
                         payload.teacherId());
-                outcome = routineService.updateSlot(roomId, payload.slotId(), req);
+                outcome = routineService.updateSlot(roomId, payload.slotId(), req, false);
                 RoutineSlot updated = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
                 afterSnap = new RoutineVersionSnapshot(snapshotSlot(updated), null);
             }
@@ -967,7 +967,7 @@ public class ClassroomAssistantService {
                         prev.overrideEndTime(),
                         prev.overrideRoom(),
                         prev.overrideTeacherId(),
-                        prev.note()));
+                        prev.note()), false);
                 exceptionRepository.flush();
                 RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();
                 RoutineException restored = exceptionRepository.findBySlotIdAndExceptionDate(payload.slotId(), payload.targetDate()).orElse(null);
@@ -1025,7 +1025,7 @@ public class ClassroomAssistantService {
                     type == RoutineExceptionType.RESCHEDULED ? payload.afterEnd() : null,
                     type == RoutineExceptionType.RESCHEDULED ? payload.afterRoom() : null,
                     type == RoutineExceptionType.RESCHEDULED ? payload.teacherId() : null,
-                    "Assistant action #" + action.getId()));
+                    "Assistant action #" + action.getId()), false);
             exceptionRepository.flush();
             RoutineException savedEx = exceptionRepository.findByIdAndClassroomId(res.id(), roomId).orElseThrow();
             RoutineSlot liveSlot = slotRepository.findByIdAndClassroomId(payload.slotId(), roomId).orElseThrow();

@@ -16,6 +16,7 @@ import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomMemberRepository;
 import edu.kuet.classsync.classroom.ClassroomService;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationService;
 import edu.kuet.classsync.comment.entity.Comment;
 import edu.kuet.classsync.comment.entity.CommentVisibility;
 import edu.kuet.classsync.comment.repository.CommentRepository;
@@ -41,6 +42,7 @@ class ClassroomDiscussionServiceTest {
     @Mock ClassroomMemberRepository memberRepository;
     @Mock AssignmentRepository assignmentRepository;
     @Mock CommentRepository commentRepository;
+    @Mock ClassroomNotificationService notificationService;
 
     ClassroomDiscussionService service;
 
@@ -58,7 +60,7 @@ class ClassroomDiscussionServiceTest {
     @BeforeEach
     void setUp() {
         service = new ClassroomDiscussionService(
-                classrooms, memberRepository, assignmentRepository, commentRepository);
+                classrooms, memberRepository, assignmentRepository, commentRepository, notificationService);
 
         room = mock(Classroom.class);
         lenient().when(room.getId()).thenReturn(1L);

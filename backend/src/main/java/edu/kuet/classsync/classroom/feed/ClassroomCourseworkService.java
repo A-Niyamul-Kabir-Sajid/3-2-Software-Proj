@@ -12,6 +12,7 @@ import edu.kuet.classsync.classroom.ClassSection;
 import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomService;
 import edu.kuet.classsync.classroom.feed.ClassroomDtos.AttachmentSummary;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationService;
 import edu.kuet.classsync.comment.discussion.ClassroomDiscussionService;
 import edu.kuet.classsync.comment.repository.CommentRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
@@ -68,6 +69,7 @@ public class ClassroomCourseworkService {
     private final ClassroomPollService pollService;
     private final CommentRepository commentRepository;
     private final ClassroomDiscussionService discussionService;
+    private final ClassroomNotificationService notificationService;
 
     public ClassroomCourseworkService(
             ClassroomService classrooms,
@@ -83,7 +85,8 @@ public class ClassroomCourseworkService {
             AttachmentRepository attachmentRepository,
             ClassroomPollService pollService,
             CommentRepository commentRepository,
-            ClassroomDiscussionService discussionService) {
+            ClassroomDiscussionService discussionService,
+            ClassroomNotificationService notificationService) {
         this.classrooms = classrooms;
         this.ownership = ownership;
         this.tagSupport = tagSupport;
@@ -98,6 +101,7 @@ public class ClassroomCourseworkService {
         this.pollService = pollService;
         this.commentRepository = commentRepository;
         this.discussionService = discussionService;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -258,7 +262,15 @@ public class ClassroomCourseworkService {
                 actor.getRoom());
         notice.replaceSections(tagSupport.resolveSections(roomId, request.sectionIds()));
         notice.replaceSubjects(tagSupport.resolveSubjects(request.subjectIds()));
-        Notice saved = noticeRepository.save(notice);
+        Notice saved = noticeRepository.saveAndFlush(notice);
+        notificationService.publishIfAbsent(
+                actor.getRoom(),
+                null,
+                actor.getUser(),
+                "NOTICE_PUBLISHED",
+                "New notice: " + saved.getTitle(),
+                snippet(saved.getBody(), "A classroom notice was published."),
+                "notice:" + saved.getId() + ":created");
         return toNoticeResponse(saved, List.of());
     }
 
@@ -468,6 +480,14 @@ public class ClassroomCourseworkService {
         ownership.requireCanModify(roomId, a.getAuthor(), actor, "assignment");
         if (target == AssignmentStatus.PUBLISHED) {
             AssignmentStateFactory.of(a.getStatus()).publish(a);
+            notificationService.publishIfAbsent(
+                    actor.getRoom(),
+                    null,
+                    actor.getUser(),
+                    "ASSIGNMENT_PUBLISHED",
+                    "Assignment published: " + a.getTitle(),
+                    snippet(a.getDescription(), "An assignment was published."),
+                    "assignment:" + a.getId() + ":published");
         } else if (target == AssignmentStatus.CLOSED) {
             AssignmentStateFactory.of(a.getStatus()).close(a);
         } else if (target == AssignmentStatus.ARCHIVED) {
@@ -651,7 +671,15 @@ public class ClassroomCourseworkService {
                 actor.getUser());
         form.replaceSections(tagSupport.resolveSections(roomId, request.sectionIds()));
         form.replaceSubjects(tagSupport.resolveSubjects(request.subjectIds()));
-        ClassForm saved = formRepository.save(form);
+        ClassForm saved = formRepository.saveAndFlush(form);
+        notificationService.publishIfAbsent(
+                actor.getRoom(),
+                null,
+                actor.getUser(),
+                "FORM_PUBLISHED",
+                "New form: " + saved.getTitle(),
+                snippet(saved.getDescription(), "A classroom form was published."),
+                "form:" + saved.getId() + ":created");
         return toFormResponse(saved, false, 0, List.of());
     }
 
@@ -1080,5 +1108,13 @@ public class ClassroomCourseworkService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String snippet(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String clean = raw.replaceAll("\\s+", " ").trim();
+        return clean.length() <= 160 ? clean : clean.substring(0, 157) + "...";
     }
 }

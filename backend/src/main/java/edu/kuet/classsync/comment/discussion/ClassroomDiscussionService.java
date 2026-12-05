@@ -7,6 +7,7 @@ import edu.kuet.classsync.assignment.state.AssignmentStateFactory;
 import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomMemberRepository;
 import edu.kuet.classsync.classroom.ClassroomService;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationService;
 import edu.kuet.classsync.comment.entity.Comment;
 import edu.kuet.classsync.comment.entity.CommentVisibility;
 import edu.kuet.classsync.comment.repository.CommentRepository;
@@ -42,16 +43,19 @@ public class ClassroomDiscussionService {
     private final ClassroomMemberRepository memberRepository;
     private final AssignmentRepository assignmentRepository;
     private final CommentRepository commentRepository;
+    private final ClassroomNotificationService notificationService;
 
     public ClassroomDiscussionService(
             ClassroomService classrooms,
             ClassroomMemberRepository memberRepository,
             AssignmentRepository assignmentRepository,
-            CommentRepository commentRepository) {
+            CommentRepository commentRepository,
+            ClassroomNotificationService notificationService) {
         this.classrooms = classrooms;
         this.memberRepository = memberRepository;
         this.assignmentRepository = assignmentRepository;
         this.commentRepository = commentRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -149,7 +153,7 @@ public class ClassroomDiscussionService {
             resolvedVisibility = CommentVisibility.PRIVATE;
         }
 
-        Comment saved = commentRepository.save(new Comment(
+        Comment saved = commentRepository.saveAndFlush(new Comment(
                 actor.getRoom(),
                 assignment,
                 parent,
@@ -157,6 +161,32 @@ public class ClassroomDiscussionService {
                 request.text().trim(),
                 resolvedVisibility,
                 resolvedRecipients));
+
+        String snippet = saved.getText().length() <= 140
+                ? saved.getText()
+                : saved.getText().substring(0, 137) + "...";
+        if (resolvedVisibility == CommentVisibility.PUBLIC) {
+            notificationService.publishIfAbsent(
+                    actor.getRoom(),
+                    null,
+                    actor.getUser(),
+                    "COMMENT_POSTED",
+                    "New comment on " + assignment.getTitle(),
+                    actor.getUser().getName() + ": " + snippet,
+                    "comment:" + saved.getId());
+        } else {
+            List<User> privateTargets = resolvedRecipients.stream()
+                    .filter(u -> !Objects.equals(u.getId(), actorId))
+                    .toList();
+            notificationService.publishPrivateIfAbsent(
+                    actor.getRoom(),
+                    actor.getUser(),
+                    privateTargets,
+                    "PRIVATE_COMMENT_POSTED",
+                    "Private discussion on " + assignment.getTitle(),
+                    actor.getUser().getName() + ": " + snippet,
+                    "comment:" + saved.getId());
+        }
 
         List<ParticipantSummary> recipientViews = toRecipientSummaries(saved, approved);
         ClassroomMember authorMember = approved.get(actorId);

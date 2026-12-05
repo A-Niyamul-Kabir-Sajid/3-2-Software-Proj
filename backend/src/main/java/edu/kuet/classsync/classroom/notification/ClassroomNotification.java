@@ -8,8 +8,13 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /** Durable classroom notification persisted alongside committed classroom changes. */
 @Entity
@@ -40,6 +45,16 @@ public class ClassroomNotification extends BaseEntity {
     @Column(name = "dedupe_key", nullable = false, unique = true, length = 120)
     private String dedupeKey;
 
+    @Column(name = "private_targeted", nullable = false)
+    private boolean privateTargeted = false;
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(
+            name = "classroom_notification_recipients",
+            joinColumns = @JoinColumn(name = "notification_id"),
+            inverseJoinColumns = @JoinColumn(name = "user_id"))
+    private Set<User> recipients = new LinkedHashSet<>();
+
     protected ClassroomNotification() { }
 
     public ClassroomNotification(
@@ -66,4 +81,14 @@ public class ClassroomNotification extends BaseEntity {
     public String getTitle() { return title; }
     public String getMessage() { return message; }
     public String getDedupeKey() { return dedupeKey; }
+    public boolean isPrivateTargeted() { return privateTargeted; }
+    public Set<User> getRecipients() { return Set.copyOf(recipients); }
+
+    public void markPrivateRecipients(Collection<User> targetUsers) {
+        this.privateTargeted = true;
+        this.recipients.clear();
+        if (targetUsers != null) {
+            this.recipients.addAll(targetUsers);
+        }
+    }
 }

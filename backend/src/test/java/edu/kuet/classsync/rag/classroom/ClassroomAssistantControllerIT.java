@@ -102,6 +102,7 @@ class ClassroomAssistantControllerIT {
         long formId = createForm(fx.roomId(), fx.sadiaBearer(), "Lab Feedback Form", "https://forms.example/old");
         long asgId = createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Lab 3 Assignment", "https://asg.example/old");
         String base = "/api/v1/classrooms/" + fx.roomId() + "/assistant";
+        long notificationsBefore = notificationRepository.count();
 
         // 1. Preview leaves DB untouched and creates 0 notifications
         String previewBody = mvc.perform(post(base + "/ask")
@@ -124,7 +125,7 @@ class ClassroomAssistantControllerIT {
 
         assertThat(formRepository.findById(formId).orElseThrow().getUrl()).isEqualTo("https://forms.example/old");
         assertThat(assignmentRepository.findById(asgId).orElseThrow().getLink()).isEqualTo("https://asg.example/old");
-        assertThat(notificationRepository.count()).isZero();
+        assertThat(notificationRepository.count()).isEqualTo(notificationsBefore);
 
         // 2. Cancel makes no changes and produces no notifications
         mvc.perform(post(base + "/actions/" + firstActionId + "/cancel")
@@ -132,7 +133,7 @@ class ClassroomAssistantControllerIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
         assertThat(formRepository.findById(formId).orElseThrow().getUrl()).isEqualTo("https://forms.example/old");
-        assertThat(notificationRepository.count()).isZero();
+        assertThat(notificationRepository.count()).isEqualTo(notificationsBefore);
 
         // 3. Re-ask, confirm once -> updates both + 1 notification
         String preview2 = mvc.perform(post(base + "/ask")
@@ -162,7 +163,7 @@ class ClassroomAssistantControllerIT {
         assertThat(updatedForm.getDeadline()).isEqualTo(expectedDue);
         assertThat(updatedAsg.getLink()).isEqualTo("https://asg.example/new");
         assertThat(updatedAsg.getDueAt()).isEqualTo(expectedDue);
-        assertThat(notificationRepository.count()).isEqualTo(1);
+        assertThat(notificationRepository.count()).isEqualTo(notificationsBefore + 1);
 
         // 4. Confirm twice -> idempotent, still 1 notification
         mvc.perform(post(base + "/actions/" + actionId + "/confirm")
@@ -173,7 +174,7 @@ class ClassroomAssistantControllerIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPLIED"))
                 .andExpect(jsonPath("$.idempotent").value(true));
-        assertThat(notificationRepository.count()).isEqualTo(1);
+        assertThat(notificationRepository.count()).isEqualTo(notificationsBefore + 1);
 
         // 5. Undo -> restores both + correction notification; Redo -> reapplies both
         mvc.perform(post(base + "/actions/" + actionId + "/undo")
@@ -424,6 +425,7 @@ class ClassroomAssistantControllerIT {
         RoomFixture fx = createRoom();
         long asgId = createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Binding Assignment", "https://asg.example/v1");
         String base = "/api/v1/classrooms/" + fx.roomId() + "/assistant";
+        long notificationsBefore = notificationRepository.count();
 
         String previewJson = mvc.perform(post(base + "/ask")
                         .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
@@ -462,7 +464,7 @@ class ClassroomAssistantControllerIT {
                         .content("""
                                 {"previewHash":"%s"}""".formatted(hash1)))
                 .andExpect(status().isConflict());
-        assertThat(notificationRepository.count()).isZero();
+        assertThat(notificationRepository.count()).isEqualTo(notificationsBefore);
 
         // Re-preview refreshes before/after + previewHash, then confirm succeeds
         String repreviewJson = mvc.perform(post(base + "/actions/" + actionId + "/repreview")

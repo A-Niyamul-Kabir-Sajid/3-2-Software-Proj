@@ -711,6 +711,37 @@
     </section>`;
   }
 
+  function renderWorkspaceChat(workspace) {
+    const { room } = workspace;
+    const meId = Api.user()?.id;
+    const online = workspace.chatOnline || [];
+    const messages = workspace.chatMessages || [];
+    const onlineText = online.length ? online.map(u => esc(u.name)).join(', ') : 'No one online yet';
+    const rows = messages.length
+      ? messages.map(m => {
+          const isMe = m.sender && String(m.sender.id) === String(meId);
+          const canDel = !m.deleted && (isMe || room.role === 'CR');
+          return `<div class="msg ${isMe ? 'me' : ''}">
+            <small>${esc(m.sender ? m.sender.name : 'Member')} · ${esc(fmtDateTime(m.sentAt))}</small>
+            <div>${m.deleted ? '<i>Message deleted</i>' : esc(m.content)}</div>
+            ${canDel ? `<button class="btn xs ghost" type="button" data-room-chat-del="${m.id}" style="margin-top:4px">Delete</button>` : ''}
+          </div>`;
+        }).join('')
+      : '<p class="sub">No messages in this classroom yet. All sections share this chat.</p>';
+
+    return `<section class="card" style="margin-top:16px">
+      <div class="row-wrap" style="justify-content:space-between;align-items:center">
+        <h2>Classroom group chat</h2>
+        <span class="sub">Online (${online.length}): ${onlineText}</span>
+      </div>
+      <div class="card chat" id="roomChatMsgs" aria-live="polite" style="margin-top:8px">${rows}</div>
+      <form class="row" id="roomChatForm" style="margin-top:8px">
+        <input id="roomChatInput" placeholder="Message ${esc(room.name)} (all sections)…" maxlength="2000" autocomplete="off" required>
+        <button class="btn" type="submit">Send</button>
+      </form>
+    </section>`;
+  }
+
   function renderRoutineEditor() {
     const editing = state.editSlotId ? findSlotById(state.editSlotId) : null;
     const subjects = state.subjects || [];
@@ -876,6 +907,7 @@
             ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}
           ${renderWorkspaceE12(workspace)}
           ${renderWorkspaceRoutine(workspace)}
+          ${renderWorkspaceChat(workspace)}
           ${renderWorkspaceAssistantAndNotifications(workspace)}
           ${renderWorkspaceDriveStorage(workspace)}`;
       }
@@ -1841,7 +1873,10 @@
           await refreshSectionRoutine();
           state.error = '';
         };
-        $('#switchRoom').onclick = () => { state.workspace = null; state.invitation = null; loadPage(v); };
+        $('#switchRoom').onclick = () => {
+          if (window.ChatSocket) window.ChatSocket.closeRoom();
+          state.workspace = null; state.invitation = null; loadPage(v);
+        };
         $('#selectSection').onsubmit = e => {
           e.preventDefault();
           workspace.routineSectionId = Number(e.target.section.value) || null;
@@ -2285,6 +2320,32 @@
           }
         };
         if ($('#refreshRoomNotifications')) $('#refreshRoomNotifications').onclick = () => roomAction(refreshNotifications);
+        if ($('#roomChatForm')) $('#roomChatForm').onsubmit = e => {
+          e.preventDefault();
+          const input = $('#roomChatInput');
+          const content = (input?.value || '').trim();
+          if (!content) return;
+          const clientMessageId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random()}`;
+          if (input) input.value = '';
+          const sentLive = window.ChatSocket && window.ChatSocket.sendToRoom(workspace.room.id, content, clientMessageId);
+          if (!sentLive) {
+            roomAction(async () => {
+              const saved = await post(`${path}/chat/messages`, { content, clientMessageId });
+              workspace.chatMessages = workspace.chatMessages || [];
+              if (!workspace.chatMessages.some(m => String(m.id) === String(saved.id))) {
+                workspace.chatMessages.push(saved);
+              }
+            });
+          }
+        };
+        document.querySelectorAll('[data-room-chat-del]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await Api.del(`${path}/chat/messages/${btn.dataset.roomChatDel}`, { queueable: false });
+            workspace.chatMessages = (workspace.chatMessages || []).filter(m => String(m.id) !== String(btn.dataset.roomChatDel));
+          });
+        });
         const refreshDrive = async () => {
           const [dRes, fRes] = await Promise.all([
             Api.get(path + '/storage/google-drive'),
@@ -2417,10 +2478,12 @@
             Api.get(path + '/polls'),
             Api.get(path + '/notifications'),
             Api.get(path + '/storage/google-drive'),
-            Api.get(path + '/files')
+            Api.get(path + '/files'),
+            Api.get(path + '/chat/messages?size=50'),
+            Api.get(path + '/chat/online')
           ];
           if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
-          const [routineRes, metaRes, feedRes, pollRes, notifRes, driveRes, filesRes, teachRes] = await Promise.all(e12Reqs);
+          const [routineRes, metaRes, feedRes, pollRes, notifRes, driveRes, filesRes, chatRes, onlineRes, teachRes] = await Promise.all(e12Reqs);
           workspace.routine = routineRes;
           workspace.routineMeta = metaRes;
           workspace.feed = feedRes;
@@ -2428,6 +2491,8 @@
           workspace.notifications = notifRes || [];
           workspace.driveStatus = driveRes || null;
           workspace.files = filesRes || [];
+          workspace.chatMessages = (chatRes || []).slice().reverse();
+          workspace.chatOnline = (onlineRes && onlineRes.online) || [];
           workspace.driveAuthFlow = null;
           workspace.driveFolders = [];
           workspace.detachNotice = null;
@@ -2440,6 +2505,7 @@
           workspace.routineSectionId = workspace.routine?.sectionId || workspace.selectedSection || null;
           state.workspace = workspace;
           state.error = '';
+          if (window.ChatSocket) window.ChatSocket.openRoom(workspace.room.id);
         });
       });
       if ($('#acceptTeacher')) $('#acceptTeacher').onclick = () => roomAction(async () => {
@@ -2557,7 +2623,78 @@
     });
   }
 
+  let toastTimer = null;
+  function showToast(title, body) {
+    const el = $('#toast');
+    if (!el) return;
+    el.innerHTML = `<strong>${esc(title)}</strong>${body ? `<div class="sub">${esc(body)}</div>` : ''}`;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 4500);
+  }
+
+  addEventListener('chat:message', e => {
+    const msg = e.detail;
+    const ws = state.workspace;
+    if (!ws || !msg || String(msg.classroomId) !== String(ws.room.id)) return;
+    ws.chatMessages = ws.chatMessages || [];
+    if (msg.deleted) {
+      ws.chatMessages = ws.chatMessages.filter(m => String(m.id) !== String(msg.id));
+    } else if (!ws.chatMessages.some(m => String(m.id) === String(msg.id))) {
+      ws.chatMessages.push(msg);
+    }
+    if (currentPage() === 'classrooms') draw('classrooms');
+  });
+
+  addEventListener('chat:presence', e => {
+    const detail = e.detail;
+    const ws = state.workspace;
+    if (!ws || !detail || String(detail.roomId) !== String(ws.room.id)) return;
+    ws.chatOnline = detail.online || [];
+    if (currentPage() === 'classrooms') draw('classrooms');
+  });
+
+  addEventListener('chat:notification', e => {
+    const note = e.detail;
+    if (!note) return;
+    showToast(note.title || 'Update', note.message || '');
+    const ws = state.workspace;
+    if (ws && String(note.classroomId) === String(ws.room.id)) {
+      ws.notifications = ws.notifications || [];
+      if (!ws.notifications.some(n => String(n.id) === String(note.id))) {
+        ws.notifications.unshift(note);
+      }
+      if (currentPage() === 'classrooms') draw('classrooms');
+    }
+  });
+
+  addEventListener('chat:reconnected', async e => {
+    const ws = state.workspace;
+    if (!ws || !e.detail || String(e.detail.roomId) !== String(ws.room.id)) return;
+    const path = '/classrooms/' + ws.room.id;
+    const lastMsgId = (ws.chatMessages || []).reduce((max, m) => Math.max(max, Number(m.id) || 0), 0);
+    const lastNotifId = (ws.notifications || []).reduce((max, n) => Math.max(max, Number(n.id) || 0), 0);
+    try {
+      const [missedMsgs, missedNotifs, onlineRes] = await Promise.all([
+        Api.get(`${path}/chat/messages?afterId=${lastMsgId}&size=100`),
+        Api.get(`${path}/notifications?afterId=${lastNotifId}`),
+        Api.get(`${path}/chat/online`)
+      ]);
+      ws.chatMessages = ws.chatMessages || [];
+      (missedMsgs || []).forEach(m => {
+        if (!ws.chatMessages.some(existing => String(existing.id) === String(m.id))) ws.chatMessages.push(m);
+      });
+      ws.notifications = ws.notifications || [];
+      (missedNotifs || []).forEach(n => {
+        if (!ws.notifications.some(existing => String(existing.id) === String(n.id))) ws.notifications.unshift(n);
+      });
+      ws.chatOnline = (onlineRes && onlineRes.online) || ws.chatOnline || [];
+      if (currentPage() === 'classrooms') draw('classrooms');
+    } catch { /* ignore transient catch-up failure */ }
+  });
+
   $('#logout').onclick = async () => {
+    if (window.ChatSocket) await window.ChatSocket.stop();
     await Api.logout();
     state.edit = false; state.editSlotId = null; state.editNoticeId = null; state.editFormId = null;
     state.routine = null; state.subjects = []; state.noticesPage = null;
@@ -2569,7 +2706,10 @@
     state.assistantClarification = null;
     render();
   };
-  addEventListener('api:unauthorized', () => { state.edit = false; render(); });
+  addEventListener('api:unauthorized', () => {
+    if (window.ChatSocket) window.ChatSocket.stop();
+    state.edit = false; render();
+  });
   addEventListener('api:synced', () => {
     const v = currentPage();
     if (Api.isLoggedIn() && ['home', 'routine', 'notices', 'assignments', 'forms'].includes(v)) loadPage(v);
