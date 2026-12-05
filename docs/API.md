@@ -195,3 +195,17 @@ curl -X POST $API/assistant/ask -H "Authorization: Bearer $TOKEN" \
 
 `SectionRoutineResponse` = `{classroomId, sectionId, sectionName, weekStart, weekEnd, days:[{day, date, slots:[…]}], totalSlots, activeSlots, teacherConflicts}`.  
 `RoutineCopyPreview` = `{sourceSectionId, sourceSectionName, targetSectionId, targetSectionName, toAdd, toReplace, teacherConflicts, requiresReplaceConfirmation}`.
+
+## Classroom Feed, Teaching, References & Polls (E12)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/classrooms/{roomId}/feed?sectionId&subjectId&noSubject&type&q | approved member | filters (`sectionId`, `subjectId`, `noSubject=true`, `type=NOTICE\|ASSIGNMENT\|FORM\|POLL`, `q`) | 200 `List<ClassroomFeedItem>` | 401, 403 |
+| GET | /api/v1/classrooms/{roomId}/teaching | classroom `CR`, `TEACHER` | none | 200 `MyTeachingResponse` (caller's own coursework & polls) | 401, 403 |
+| GET/POST/PUT/DELETE | /api/v1/classrooms/{roomId}/notices (`/{id}`, `/{id}/archive`) | member read; staff create; author modify (`CR` blocked on `TEACHER` notice) | `ClassroomNoticeRequest` (`title, body?, pinned, sectionIds?, subjectIds?`) | 200 / 201 / 204 | 400, 401, 403, 404 |
+| GET/POST/PUT/DELETE | /api/v1/classrooms/{roomId}/assignments (`/{id}`, `/publish`, `/close`, `/archive`) | member read (`PUBLISHED`/`CLOSED`); staff create; author modify | `ClassroomAssignmentRequest` (`title, description?, dueAt?, link?, attachmentId?, sectionIds?, subjectIds?`) | 200 / 201 / 204 | 400, 401, 403, 404, 409 |
+| POST/DELETE | /api/v1/classrooms/{roomId}/assignments/{id}/complete | classroom `STUDENT` | none | 201 `SubmissionResponse` / 204 | 400 (CLOSED), 401, 403, 404, 409 |
+| GET | /api/v1/classrooms/{roomId}/assignments/{id}/submissions | assignment author (`CR` allowed on `CR` item) | none | 200 `List<SubmissionResponse>` | 401, 403, 404 |
+| GET/POST/PUT/DELETE | /api/v1/classrooms/{roomId}/forms (`/{id}`, `/{id}/archive`, `/submit`, `/responses`) | member read; staff create; `STUDENT` submit; author view responses | `ClassroomFormRequest` (`title, description?, url, deadline?, sectionIds?, subjectIds?`) | 200 / 201 / 204 | 400, 401, 403, 404, 409 |
+| POST/GET/DELETE | /api/v1/classrooms/{roomId}/files (`/{fileId}`) | staff upload; member download; uploader delete | `multipart/form-data` (`file`) | 201 `FileUploadResponse` / 200 stream / 204 | 400, 401, 403, 404, 409 |
+| POST/DELETE | /api/v1/classrooms/{roomId}/references (`/{refId}`) | source item author (`CR` blocked on `TEACHER` item) | `{sourceType, sourceId, targetType, targetId}` | 201 `ResolvedReferenceResponse` / 204 | 400, 401, 403, 404, 409 |
+| GET/POST | /api/v1/classrooms/{roomId}/polls (`/{pollId}`, `/vote`, `/close`, `/archive`) | member read; staff create; `STUDENT` vote; author close/archive | `PollCreateRequest` (`question, options, identityMode: ANONYMOUS\|NAMED, resultVisibility: AFTER_VOTE\|AFTER_CLOSE, sectionIds?, subjectIds?`) | 200 / 201 | 400 (closed), 401, 403, 404, 409 (already voted) |

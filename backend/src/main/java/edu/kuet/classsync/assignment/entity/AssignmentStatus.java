@@ -4,5 +4,6 @@ package edu.kuet.classsync.assignment.entity;
 public enum AssignmentStatus {
     DRAFT,
     PUBLISHED,
-    CLOSED
+    CLOSED,
+    ARCHIVED
 }

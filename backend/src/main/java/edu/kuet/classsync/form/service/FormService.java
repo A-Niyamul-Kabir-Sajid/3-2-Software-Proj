@@ -147,22 +147,25 @@ public class FormService {
     }
 
     private static Specification<ClassForm> buildSpec(String statusFilter, User actor) {
-        if (statusFilter == null) {
-            return (root, query, cb) -> cb.conjunction();
-        }
         return (root, query, cb) -> {
+            var legacyOnly = cb.isNull(root.get("classroom"));
+            if (statusFilter == null) {
+                return legacyOnly;
+            }
             Subquery<Long> sub = query.subquery(Long.class);
             Root<FormResponse> subRoot = sub.from(FormResponse.class);
             sub.select(subRoot.get("id"));
             sub.where(
                     cb.equal(subRoot.get("form"), root),
                     cb.equal(subRoot.get("student").get("id"), actor.getId()));
-            return "completed".equals(statusFilter) ? cb.exists(sub) : cb.not(cb.exists(sub));
+            var statusPredicate = "completed".equals(statusFilter) ? cb.exists(sub) : cb.not(cb.exists(sub));
+            return cb.and(legacyOnly, statusPredicate);
         };
     }
 
     private ClassForm findForm(Long id) {
         return formRepository.findById(id)
+                .filter(f -> f.getClassroom() == null)
                 .orElseThrow(() -> new ResourceNotFoundException("ClassForm", id));
     }
 

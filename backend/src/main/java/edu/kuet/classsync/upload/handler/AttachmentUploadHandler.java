@@ -1,5 +1,6 @@
 package edu.kuet.classsync.upload.handler;
 
+import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.upload.entity.Attachment;
 import edu.kuet.classsync.upload.repository.AttachmentRepository;
 import edu.kuet.classsync.upload.storage.FileStorage;
@@ -30,6 +31,25 @@ public class AttachmentUploadHandler extends AbstractUploadHandler {
         this.validationChain = validationChain;
         this.storage = storageFactory.createStorage();
         this.attachmentRepository = attachmentRepository;
+    }
+
+    public Attachment handleForClassroom(MultipartFile file, Classroom classroom, User uploader) {
+        validationChain.validateFileOnly(file);
+        String storedName = store(file);
+        String original = cleanOriginalName(file.getOriginalFilename());
+        String contentType = file.getContentType() != null && !file.getContentType().isBlank()
+                ? file.getContentType()
+                : "application/octet-stream";
+        Attachment saved = attachmentRepository.save(new Attachment(
+                classroom,
+                original,
+                storedName,
+                contentType,
+                file.getSize(),
+                storage.storageType(),
+                uploader));
+        afterUpload(saved);
+        return saved;
     }
 
     @Override

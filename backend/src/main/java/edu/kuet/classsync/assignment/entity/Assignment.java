@@ -1,5 +1,7 @@
 package edu.kuet.classsync.assignment.entity;
 
+import edu.kuet.classsync.classroom.ClassSection;
+import edu.kuet.classsync.classroom.Classroom;
 import edu.kuet.classsync.common.entity.BaseEntity;
 import edu.kuet.classsync.subject.entity.Subject;
 import edu.kuet.classsync.upload.entity.Attachment;
@@ -10,11 +12,16 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Course assignment tagged by {@link Subject}, with optional link or {@link Attachment}.
@@ -24,6 +31,10 @@ import java.util.Objects;
 @Table(name = "assignments")
 public class Assignment extends BaseEntity {
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "classroom_id")
+    private Classroom classroom;
+
     @Column(nullable = false, length = 150)
     private String title;
 
@@ -31,7 +42,7 @@ public class Assignment extends BaseEntity {
     private String description;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "subject_id", nullable = false)
+    @JoinColumn(name = "subject_id")
     private Subject subject;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -52,9 +63,22 @@ public class Assignment extends BaseEntity {
     @Column(nullable = false, length = 20)
     private AssignmentStatus status = AssignmentStatus.DRAFT;
 
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "assignment_sections",
+            joinColumns = @JoinColumn(name = "assignment_id"),
+            inverseJoinColumns = @JoinColumn(name = "section_id"))
+    private Set<ClassSection> sections = new LinkedHashSet<>();
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "assignment_subjects",
+            joinColumns = @JoinColumn(name = "assignment_id"),
+            inverseJoinColumns = @JoinColumn(name = "subject_id"))
+    private Set<Subject> subjects = new LinkedHashSet<>();
+
     protected Assignment() { }
 
     private Assignment(Builder b) {
+        this.classroom = b.classroom;
         this.title = b.title;
         this.description = b.description;
         this.subject = b.subject;
@@ -66,6 +90,8 @@ public class Assignment extends BaseEntity {
     }
 
     public static Builder builder() { return new Builder(); }
+
+    public Classroom getClassroom() { return classroom; }
 
     public String getTitle() { return title; }
 
@@ -97,8 +123,27 @@ public class Assignment extends BaseEntity {
 
     public void setStatus(AssignmentStatus status) { this.status = status; }
 
+    public Set<ClassSection> getSections() { return Set.copyOf(sections); }
+
+    public void replaceSections(Collection<ClassSection> updated) {
+        sections.clear();
+        if (updated != null) {
+            sections.addAll(updated);
+        }
+    }
+
+    public Set<Subject> getSubjects() { return Set.copyOf(subjects); }
+
+    public void replaceSubjects(Collection<Subject> updated) {
+        subjects.clear();
+        if (updated != null) {
+            subjects.addAll(updated);
+        }
+    }
+
     /** Builder pattern: readable, validated construction of an {@link Assignment}. */
     public static final class Builder {
+        private Classroom classroom;
         private String title;
         private String description;
         private Subject subject;
@@ -109,6 +154,8 @@ public class Assignment extends BaseEntity {
         private AssignmentStatus status = AssignmentStatus.DRAFT;
 
         private Builder() { }
+
+        public Builder classroom(Classroom classroom) { this.classroom = classroom; return this; }
 
         public Builder title(String title) { this.title = title; return this; }
 
@@ -128,7 +175,9 @@ public class Assignment extends BaseEntity {
 
         public Assignment build() {
             Objects.requireNonNull(title, "title is required");
-            Objects.requireNonNull(subject, "subject is required");
+            if (classroom == null) {
+                Objects.requireNonNull(subject, "subject is required");
+            }
             Objects.requireNonNull(author, "author is required");
             return new Assignment(this);
         }

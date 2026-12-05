@@ -25,8 +25,12 @@ public interface NoticeRepository extends JpaRepository<Notice, Long> {
     java.util.List<Notice> findByClassroomIsNull();
 
     @EntityGraph(attributePaths = "author")
-    @Query("select n from Notice n where n.classroom.id = :room and (lower(n.title) like :pattern or lower(coalesce(n.body, '')) like :pattern) order by n.pinned desc, n.id desc")
+    @Query("select n from Notice n where n.classroom.id = :room and n.archived = false and (lower(n.title) like :pattern or lower(coalesce(n.body, '')) like :pattern) order by n.pinned desc, n.id desc")
     Page<Notice> inRoom(@Param("room") Long room, @Param("pattern") String pattern, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"author", "sections", "subjects"})
+    java.util.List<Notice> findByClassroomIdOrderByPinnedDescIdDesc(Long roomId);
+
+    @EntityGraph(attributePaths = {"author", "sections", "subjects"})
     java.util.Optional<Notice> findByIdAndClassroomId(Long id, Long roomId);
 }

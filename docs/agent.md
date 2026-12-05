@@ -66,15 +66,17 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In review |
 | E9 | Classroom membership and onboarding | Unassigned | `feature/E9-classroom-membership` | In progress |
 | E10 | Durable routine history, preview, undo and redo | Unassigned | Local work on the E9 baseline | Implemented and tested locally |
-| E11 | Section routines and selective copy | Dev2 | `feature/E11-section-routines` | In review |
+| E11 | Section routines and selective copy | Dev2 | `feature/E11-section-routines` | Done |
+| E12 | Shared classroom feed, teacher workspace, tags, references & polls | Dev2 | `feature/E12-classroom-feed` | In review |
 
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 79 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 52 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 86 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 59 |
 
 ## 6. Notes / decisions log
+- E12: Classroom-scoped shared feed, personal My Teaching view, multi-section/0..N-subject tags (`TagFormatter`), typed cross-post references (`PostReferenceService` hiding archived/inaccessible target titles), `AssignmentStatus.ARCHIVED`, classroom file upload (`validateFileOnly`), strict teacher-author lock (`ClassroomAuthorshipGuard` blocks CR & other teachers from mutating or viewing submissions on teacher posts), and classroom polls (`Poll`, `PollOption`, `PollVoterRecord` separate from nullable-voter `PollBallot`) covering all 4 `ANONYMOUS`/`NAMED` × `AFTER_VOTE`/`AFTER_CLOSE` combinations.
 - E11: Section-scoped routine (`classroom_id`, `section_id` on `routine_slots`; `routine_exceptions` for dated `CANCELLED`/`RESCHEDULED` overrides), cross-section teacher conflict flags, section+week caching in `CachingRoutineServiceProxy` (`invalidateSection`/`invalidateRoom`), and atomic `RoutineCopyRequest` (`WEEK|DAY|SLOTS`) sharing one E10 `operationId` for grouped undo/redo. Legacy `/api/v1/routine` filters `classroom IS NULL` so E2/E9/E10 compatibility is preserved.
 - E10: clean Maven verification passed on the E9 baseline. Regression checks include stable IDs after delete/restore, a retried reversal, redo, cross-user refusal, conflicting edits and loss of membership. See Routine → Action history. Section routine copies are scheduled for E11.
 - E9 local acceptance passed: clean Maven verification, PostgreSQL V009 demo-data rehearsal and two-user Edge approval flow. Production roster, backup, restored-copy rehearsal and release are outstanding.

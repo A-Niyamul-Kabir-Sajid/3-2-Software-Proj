@@ -159,6 +159,156 @@
     return flattenRoutineSlots(state.routine).find(s => String(s.id) === String(id)) || null;
   }
 
+  function renderPollBlock(poll, room) {
+    const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const isAuthor = String(poll.author.id) === String(Api.user()?.id);
+    const canManage = isAuthor || (room.role === 'CR' && poll.author.id !== undefined);
+    const modeLabel = `${poll.identityMode === 'ANONYMOUS' ? 'Anonymous voting' : 'Named voting'} · ${poll.resultVisibility === 'AFTER_VOTE' ? 'Totals visible after vote' : 'Totals visible only after poll closes'}`;
+    return `<article class="card" style="margin-top:10px">
+      <div class="row-wrap" style="justify-content:space-between">
+        <h3>${esc(poll.question)}</h3>
+        <span class="tag">${esc(poll.status)}</span>
+      </div>
+      <p class="sub">${esc(poll.tagDisplay)} · ${esc(modeLabel)}</p>
+      <div class="stack" style="margin-top:8px">
+        ${(poll.options || []).map(opt => {
+          const stats = poll.resultsVisible
+            ? ` — <b>${opt.voteCount}</b> (${opt.percentage}%)`
+            : ' — <i>Results hidden</i>';
+          const voters = opt.voters && opt.voters.length
+            ? `<div class="sub">Selected by: ${opt.voters.map(v => esc(v.name)).join(', ')}</div>`
+            : '';
+          return `<div class="row-wrap" style="justify-content:space-between;align-items:center">
+            <span>${esc(opt.label)}${stats}${voters}</span>
+            ${room.role === 'STUDENT' && poll.status === 'OPEN' && !poll.hasVoted
+              ? `<button class="btn sm" type="button" data-room-vote="${poll.id}" data-opt="${opt.id}">Vote</button>` : ''}
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="meta" style="margin-top:8px">
+        <span>by ${esc(poll.author.name)}</span>
+        <span>${poll.resultsVisible ? `${poll.totalVotes} total vote(s)` : (poll.hasVoted ? 'Vote recorded' : 'Not voted yet')}</span>
+      </div>
+      ${isStaff && canManage && poll.status === 'OPEN' ? `<div class="card-actions"><button class="btn sm ghost" type="button" data-room-close-poll="${poll.id}">Close poll</button></div>` : ''}
+    </article>`;
+  }
+
+  function renderWorkspaceE12(workspace) {
+    const { room, sections } = workspace;
+    const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
+    const feed = workspace.feed || [];
+    const polls = workspace.polls || [];
+    const teaching = workspace.teaching;
+    const secFilterOpts = `<option value="">All sections</option>` + (sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSectionId || '') ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    const subjFilterOpts = `<option value="">All subjects</option><option value="__NONE__" ${workspace.feedNoSubject ? 'selected' : ''}>No subject</option>` + (meta.subjects || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSubjectId || '') ? 'selected' : ''}>${esc(s.code)} — ${esc(s.title)}</option>`).join('');
+    const tagSecChecks = (sections || []).map(s => `<label style="font-size:.85rem"><input type="checkbox" name="sectionIds" value="${s.id}"> ${esc(s.name)}</label>`).join('');
+    const tagSubjChecks = (meta.subjects || []).map(s => `<label style="font-size:.85rem"><input type="checkbox" name="subjectIds" value="${s.id}"> ${esc(s.code)}</label>`).join('');
+
+    const feedHtml = feed.map(item => {
+      if (item.type === 'POLL' && item.poll) return renderPollBlock(item.poll, room);
+      const safeLink = item.link ? safeUrl(item.link) : '';
+      const refsHtml = (item.references || []).map(r => r.accessible
+        ? `<span class="tag on">${esc(r.targetType)}: ${esc(r.targetTitle)}</span>`
+        : `<span class="tag">${esc(r.targetType)}: ${esc(r.unavailableReason || 'Archived or unavailable')}</span>`).join(' ');
+      return `<article class="card" style="margin-top:10px">
+        <div class="row-wrap" style="justify-content:space-between">
+          <h3>[${esc(item.type)}] ${esc(item.title)}</h3>
+          <span class="tag">${esc(item.status)}</span>
+        </div>
+        <p class="sub">${esc(item.tagDisplay)} · by ${esc(item.author.name)}</p>
+        ${item.summary ? `<p style="margin-top:6px">${esc(item.summary)}</p>` : ''}
+        <div class="row-wrap" style="margin-top:6px">
+          ${safeLink ? `<a class="btn sm ghost" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open link</a>` : ''}
+          ${item.attachment ? `<button class="btn sm ghost" type="button" data-dl-url="${esc(item.attachment.url)}" data-dl-name="${esc(item.attachment.name)}">📎 ${esc(item.attachment.name)}</button>` : ''}
+          ${refsHtml}
+        </div>
+        <div class="card-actions">
+          ${room.role === 'STUDENT' && item.type === 'ASSIGNMENT' && item.status === 'PUBLISHED'
+            ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-asg-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
+          ${room.role === 'STUDENT' && item.type === 'FORM'
+            ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-form-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
+        </div>
+      </article>`;
+    }).join('') || '<p class="sub">No shared feed items matching the filter.</p>';
+
+    const teachingHtml = isStaff && teaching ? `
+      <section style="margin-top:20px">
+        <h2>My teaching (${esc(room.role)})</h2>
+        <div class="grid" style="margin-top:8px">
+          <div class="card">
+            <h3>My assignments (${teaching.assignments.length})</h3>
+            ${teaching.assignments.map(a => `<div class="slot-item" style="margin-top:6px">
+              <b>${esc(a.title)}</b> (${esc(a.status)}) · ${a.completedCount} done<br>
+              <span class="sub">${esc(a.tagDisplay)}</span>
+              <div class="row-wrap" style="margin-top:4px">
+                ${a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-room-pub-asg="${a.id}">Publish</button>` : ''}
+                ${a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-room-close-asg="${a.id}">Close</button>` : ''}
+                ${a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-arch-asg="${a.id}">Archive</button>` : ''}
+                <button class="btn sm ghost" type="button" data-room-subs="${a.id}">Submissions</button>
+              </div>
+            </div>`).join('') || '<p class="sub">None yet.</p>'}
+          </div>
+          <div class="card">
+            <h3>My forms (${teaching.forms.length}) &amp; polls (${teaching.polls.length})</h3>
+            ${teaching.forms.map(f => `<div class="slot-item" style="margin-top:6px">
+              <b>${esc(f.title)}</b> (${f.submittedCount} submitted)
+              <div class="row-wrap" style="margin-top:4px">
+                ${!f.archived ? `<button class="btn sm ghost" type="button" data-room-arch-form="${f.id}">Archive</button>` : ''}
+              </div>
+            </div>`).join('')}
+            ${teaching.polls.map(p => `<div class="slot-item" style="margin-top:6px"><b>${esc(p.question)}</b> (${esc(p.status)})</div>`).join('')}
+          </div>
+        </div>
+      </section>` : '';
+
+    return `<section style="margin-top:24px">
+      <h2>Shared classroom feed</h2>
+      <form id="roomFeedFilterForm" class="row-wrap" style="margin-top:8px;align-items:end">
+        <label>Section <select id="roomFeedSection">${secFilterOpts}</select></label>
+        <label>Subject <select id="roomFeedSubject">${subjFilterOpts}</select></label>
+        <input id="roomFeedQuery" placeholder="Filter feed..." value="${esc(workspace.feedQuery || '')}">
+        <button class="btn sm" type="submit">Filter</button>
+      </form>
+      ${feedHtml}
+      ${isStaff ? `
+        <div class="grid" style="margin-top:16px">
+          <form class="card" id="roomAsgForm">
+            <h3>Create tagged assignment</h3>
+            <input name="title" placeholder="Title" required maxlength="150">
+            <textarea name="description" placeholder="Instructions (optional)" rows="2" style="margin-top:6px"></textarea>
+            <input name="link" placeholder="External link (optional)" style="margin-top:6px">
+            <input name="dueAt" type="datetime-local" style="margin-top:6px">
+            <input name="file" type="file" style="margin-top:6px">
+            <div class="row-wrap" style="margin-top:6px">${tagSecChecks || '<span class="sub">All sections</span>'}</div>
+            <div class="row-wrap" style="margin-top:6px">${tagSubjChecks || '<span class="sub">No subject</span>'}</div>
+            <button class="btn sm" style="margin-top:8px">Save draft assignment</button>
+          </form>
+          <form class="card" id="roomFormCreateForm">
+            <h3>Publish tagged form</h3>
+            <input name="title" placeholder="Form title" required maxlength="150">
+            <input name="url" placeholder="https://forms.gle/..." required style="margin-top:6px">
+            <textarea name="description" placeholder="Description" rows="2" style="margin-top:6px"></textarea>
+            <input name="deadline" type="datetime-local" style="margin-top:6px">
+            <div class="row-wrap" style="margin-top:6px">${tagSecChecks}</div>
+            <div class="row-wrap" style="margin-top:6px">${tagSubjChecks}</div>
+            <button class="btn sm" style="margin-top:8px">Publish form</button>
+          </form>
+          <form class="card" id="roomPollForm">
+            <h3>Create classroom poll</h3>
+            <input name="question" placeholder="Poll question" required maxlength="300">
+            <textarea name="optionsText" placeholder="Options (one per line, min 2)" rows="3" required style="margin-top:6px"></textarea>
+            <label style="margin-top:6px">Voter identity <select name="identityMode"><option value="ANONYMOUS">Anonymous</option><option value="NAMED">Named (visible to creator)</option></select></label>
+            <label style="margin-top:6px">Student totals <select name="resultVisibility"><option value="AFTER_VOTE">Visible after voting</option><option value="AFTER_CLOSE">Visible only after poll closes</option></select></label>
+            <div class="row-wrap" style="margin-top:6px">${tagSecChecks}</div>
+            <button class="btn sm" style="margin-top:8px">Publish poll</button>
+          </form>
+        </div>` : ''}
+      ${teachingHtml}
+      ${polls.length && !feed.some(i => i.type === 'POLL') ? `<h3>Polls</h3>${polls.map(p => renderPollBlock(p, room)).join('')}` : ''}
+    </section>`;
+  }
+
   function renderWorkspaceRoutine(workspace) {
     const { room, sections, selectedSection } = workspace;
     const isRoomCr = room.role === 'CR';
@@ -448,6 +598,7 @@
           ${room.role === 'CR' ? `<h2>Invitations</h2><p>Student key: <code>${esc(room.studentKey)}</code></p><button id="rotateKey">Replace student key</button>
             <button id="issueInvite">Create teacher link (24 hours)</button><button id="revokeInvite">Revoke teacher link</button>
             ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}"></label>` : ''}` : ''}
+          ${renderWorkspaceE12(workspace)}
           ${renderWorkspaceRoutine(workspace)}`;
       }
       const rooms = (state.classrooms || []).map(room => {
@@ -1363,6 +1514,25 @@
           workspace.notices = result.content;
           workspace.query = query;
         };
+        const refreshE12 = async () => {
+          const qp = new URLSearchParams();
+          if (workspace.feedSectionId) qp.set('sectionId', String(workspace.feedSectionId));
+          if (workspace.feedNoSubject) qp.set('noSubject', 'true');
+          else if (workspace.feedSubjectId) qp.set('subjectId', String(workspace.feedSubjectId));
+          if (workspace.feedQuery) qp.set('q', workspace.feedQuery);
+          const qs = qp.toString();
+          const reqs = [
+            Api.get(path + '/feed' + (qs ? '?' + qs : '')),
+            Api.get(path + '/polls' + (qs ? '?' + qs : ''))
+          ];
+          if (['CR', 'TEACHER'].includes(workspace.room.role)) {
+            reqs.push(Api.get(path + '/teaching'));
+          }
+          const [feedRes, pollRes, teachRes] = await Promise.all(reqs);
+          workspace.feed = feedRes;
+          workspace.polls = pollRes;
+          if (teachRes) workspace.teaching = teachRes;
+        };
         const refreshSectionRoutine = async () => {
           const qp = new URLSearchParams();
           if (workspace.routineSectionId) qp.set('sectionId', String(workspace.routineSectionId));
@@ -1410,6 +1580,121 @@
           $('#revokeInvite').onclick = () => roomAction(async () => { await update('/teacher-invite/revoke'); state.invitation = null; });
           $('#rotateKey').onclick = () => roomAction(() => update('/student-key/rotate'));
         }
+        if ($('#roomFeedFilterForm')) $('#roomFeedFilterForm').onsubmit = e => {
+          e.preventDefault();
+          workspace.feedSectionId = $('#roomFeedSection').value ? Number($('#roomFeedSection').value) : null;
+          const subjVal = $('#roomFeedSubject').value;
+          workspace.feedNoSubject = subjVal === '__NONE__';
+          workspace.feedSubjectId = subjVal && subjVal !== '__NONE__' ? Number(subjVal) : null;
+          workspace.feedQuery = ($('#roomFeedQuery').value || '').trim();
+          roomAction(refreshE12);
+        };
+        if ($('#roomAsgForm')) $('#roomAsgForm').onsubmit = e => {
+          e.preventDefault();
+          const form = e.target;
+          const fd = new FormData(form);
+          const fileInput = form.querySelector('input[type="file"]');
+          roomAction(async () => {
+            let attachmentId = null;
+            if (fileInput && fileInput.files && fileInput.files[0]) {
+              const up = new FormData();
+              up.append('file', fileInput.files[0]);
+              const uploaded = await Api.upload(path + '/files', up);
+              attachmentId = uploaded.id;
+            }
+            const body = {
+              title: String(fd.get('title') || '').trim(),
+              description: String(fd.get('description') || '').trim() || null,
+              link: String(fd.get('link') || '').trim() || null,
+              dueAt: toIsoInstant(fd.get('dueAt')),
+              attachmentId,
+              sectionIds: fd.getAll('sectionIds').map(Number),
+              subjectIds: fd.getAll('subjectIds').map(Number)
+            };
+            await post(path + '/assignments', body);
+            await refreshE12();
+          });
+        };
+        if ($('#roomFormCreateForm')) $('#roomFormCreateForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          roomAction(async () => {
+            await post(path + '/forms', {
+              title: String(fd.get('title') || '').trim(),
+              url: String(fd.get('url') || '').trim(),
+              description: String(fd.get('description') || '').trim() || null,
+              deadline: toIsoInstant(fd.get('deadline')),
+              sectionIds: fd.getAll('sectionIds').map(Number),
+              subjectIds: fd.getAll('subjectIds').map(Number)
+            });
+            await refreshE12();
+          });
+        };
+        if ($('#roomPollForm')) $('#roomPollForm').onsubmit = e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const options = String(fd.get('optionsText') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+          roomAction(async () => {
+            await post(path + '/polls', {
+              question: String(fd.get('question') || '').trim(),
+              options,
+              identityMode: fd.get('identityMode'),
+              resultVisibility: fd.get('resultVisibility'),
+              sectionIds: fd.getAll('sectionIds').map(Number),
+              subjectIds: []
+            });
+            await refreshE12();
+          });
+        };
+        document.querySelectorAll('[data-room-asg-done]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            const id = btn.dataset.roomAsgDone;
+            if (btn.dataset.done === '1') await Api.del(`${path}/assignments/${id}/complete`, { queueable: false });
+            else await post(`${path}/assignments/${id}/complete`);
+            await refreshE12();
+          });
+        });
+        document.querySelectorAll('[data-room-form-done]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            const id = btn.dataset.roomFormDone;
+            if (btn.dataset.done === '1') await Api.del(`${path}/forms/${id}/submit`, { queueable: false });
+            else await post(`${path}/forms/${id}/submit`);
+            await refreshE12();
+          });
+        });
+        document.querySelectorAll('[data-room-pub-asg]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => { await post(`${path}/assignments/${btn.dataset.roomPubAsg}/publish`); await refreshE12(); });
+        });
+        document.querySelectorAll('[data-room-close-asg]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => { await post(`${path}/assignments/${btn.dataset.roomCloseAsg}/close`); await refreshE12(); });
+        });
+        document.querySelectorAll('[data-room-arch-asg]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => { await post(`${path}/assignments/${btn.dataset.roomArchAsg}/archive`); await refreshE12(); });
+        });
+        document.querySelectorAll('[data-room-arch-form]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => { await post(`${path}/forms/${btn.dataset.roomArchForm}/archive`); await refreshE12(); });
+        });
+        document.querySelectorAll('[data-room-subs]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            const subs = await Api.get(`${path}/assignments/${btn.dataset.roomSubs}/submissions`);
+            alert(subs.length ? subs.map(s => `${s.student.name} (${s.completedAt})`).join('\n') : 'No submissions yet.');
+          });
+        });
+        document.querySelectorAll('[data-room-vote]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await post(`${path}/polls/${btn.dataset.roomVote}/vote`, { optionId: Number(btn.dataset.opt) });
+            await refreshE12();
+          });
+        });
+        document.querySelectorAll('[data-room-close-poll]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await post(`${path}/polls/${btn.dataset.roomClosePoll}/close`);
+            await refreshE12();
+          });
+        });
+        document.querySelectorAll('[data-dl-url]').forEach(btn => {
+          btn.onclick = () => roomAction(() => Api.download(btn.dataset.dlUrl, btn.dataset.dlName));
+        });
         if ($('#roomRoutineSection')) $('#roomRoutineSection').onchange = e => {
           workspace.routineSectionId = Number(e.target.value) || null;
           workspace.editSlotId = null;
@@ -1579,8 +1864,19 @@
           const workspace = await Api.get(path);
           workspace.notices = (await Api.get(path + '/notices')).content;
           const secParam = workspace.selectedSection ? `?sectionId=${workspace.selectedSection}` : '';
-          workspace.routine = await Api.get(path + '/routine' + secParam);
-          workspace.routineMeta = await Api.get(path + '/routine/meta');
+          const e12Reqs = [
+            Api.get(path + '/routine' + secParam),
+            Api.get(path + '/routine/meta'),
+            Api.get(path + '/feed'),
+            Api.get(path + '/polls')
+          ];
+          if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
+          const [routineRes, metaRes, feedRes, pollRes, teachRes] = await Promise.all(e12Reqs);
+          workspace.routine = routineRes;
+          workspace.routineMeta = metaRes;
+          workspace.feed = feedRes;
+          workspace.polls = pollRes;
+          workspace.teaching = teachRes || null;
           workspace.routineSectionId = workspace.routine?.sectionId || workspace.selectedSection || null;
           state.workspace = workspace;
           state.error = '';
