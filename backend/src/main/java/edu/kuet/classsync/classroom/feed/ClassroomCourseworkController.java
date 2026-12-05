@@ -5,6 +5,8 @@ import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomService;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.form.dto.FormSubmissionResponse;
+import edu.kuet.classsync.upload.drive.ClassroomDriveDtos.ClassroomAttachmentResponse;
+import edu.kuet.classsync.upload.drive.ClassroomDriveDtos.DetachAttachmentResponse;
 import edu.kuet.classsync.upload.dto.FileDownload;
 import edu.kuet.classsync.upload.dto.FileUploadResponse;
 import edu.kuet.classsync.upload.entity.Attachment;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -122,6 +125,19 @@ public class ClassroomCourseworkController {
         return courseworkService.archiveAssignment(roomId, id);
     }
 
+    @PostMapping("/assignments/{id}/attachment/detach")
+    public DetachAttachmentResponse detachAssignmentAttachment(@PathVariable Long roomId, @PathVariable Long id) {
+        return courseworkService.detachAssignmentAttachment(roomId, id);
+    }
+
+    @PostMapping("/assignments/{id}/attachment/reattach/{attachmentId}")
+    public ClassroomAssignmentResponse reattachAssignmentAttachment(
+            @PathVariable Long roomId,
+            @PathVariable Long id,
+            @PathVariable Long attachmentId) {
+        return courseworkService.reattachAssignmentAttachment(roomId, id, attachmentId);
+    }
+
     @DeleteMapping("/assignments/{id}")
     public ResponseEntity<Void> deleteAssignment(@PathVariable Long roomId, @PathVariable Long id) {
         courseworkService.deleteAssignment(roomId, id);
@@ -211,15 +227,22 @@ public class ClassroomCourseworkController {
 
     // ---- Room Files ----
 
+    @GetMapping("/files")
+    public List<ClassroomAttachmentResponse> listFiles(@PathVariable Long roomId) {
+        return uploadFacade.listForClassroom(roomId);
+    }
+
     @PostMapping(value = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<FileUploadResponse> uploadFile(
             @PathVariable Long roomId,
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         ClassroomMember actor = classrooms.requireMember(roomId);
         if (actor.getRole() != RoleName.CR && actor.getRole() != RoleName.TEACHER) {
             throw new ForbiddenOperationException("Only classroom teachers or CRs can upload files");
         }
-        FileUploadResponse uploaded = uploadFacade.uploadForClassroom(file, actor.getRoom(), actor.getUser());
+        FileUploadResponse uploaded = uploadFacade.uploadForClassroom(
+                file, actor.getRoom(), actor.getUser(), idempotencyKey);
         return ResponseEntity.created(URI.create(uploaded.url())).body(uploaded);
     }
 

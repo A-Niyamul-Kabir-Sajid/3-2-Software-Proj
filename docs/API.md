@@ -231,3 +231,18 @@ Notes: `PRIVATE` threads and migrated `TEACHER_ONLY` threads are visible only to
 | POST | /api/v1/classrooms/{roomId}/assistant/actions/{id}/redo | creator + live classroom CR/TEACHER | none | 200 `ClassroomActionTransitionResponse` (`APPLIED`, notification) | 401, 403, 404, 409 |
 | GET | /api/v1/classrooms/{roomId}/assistant/actions?status=PENDING | approved classroom member | optional `status` | 200 `List<ClassroomActionSummary>` | 400, 401, 403 |
 | GET | /api/v1/classrooms/{roomId}/notifications | approved classroom member | none | 200 `List<ClassroomNotificationResponse>` (staff see all; students see room-wide + their section) | 401, 403 |
+
+## Classroom Google Drive Storage (E15)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /api/v1/classrooms/{roomId}/storage/google-drive | approved classroom member | none | 200 `DriveStorageStatusResponse` (never exposes tokens; includes `sharingBoundaryNotice`) | 401, 403 |
+| POST | /api/v1/classrooms/{roomId}/storage/google-drive/authorize | classroom CR | `{mode?: CONNECT\|RECONNECT\|HANDOVER}` | 200 `AuthorizeResponse` (`authorizationUrl`, `state`, `scope: drive.file`, `expiresAt`) | 400, 401, 403 |
+| POST | /api/v1/classrooms/{roomId}/storage/google-drive/callback | initiating classroom CR | `{code, state}` | 200 `DriveStorageStatusResponse` (`CONNECTED`) | 400, 401, 403 |
+| GET | /api/v1/classrooms/{roomId}/storage/google-drive/folders | classroom CR | none | 200 `List<DriveFolder>` | 401, 403, 409, 503 |
+| POST | /api/v1/classrooms/{roomId}/storage/google-drive/folders | classroom CR | `{name}` | 200 `DriveStorageStatusResponse` (sets default folder for future uploads only) | 400, 401, 403, 409, 503 |
+| PUT | /api/v1/classrooms/{roomId}/storage/google-drive/folder | classroom CR | `{folderId}` | 200 `DriveStorageStatusResponse` (sets default folder for future uploads only) | 400, 401, 403, 409, 503 |
+| POST | /api/v1/classrooms/{roomId}/storage/google-drive/disconnect | classroom CR | none | 200 `DriveStorageStatusResponse` (`DISCONNECTED`) | 400, 401, 403 |
+| GET | /api/v1/classrooms/{roomId}/files | approved classroom member | none | 200 `List<ClassroomAttachmentResponse>` (`storageType`, `providerFileId`, `providerFolderId`, `parentItemType`, `parentItemId`) | 401, 403 |
+| POST | /api/v1/classrooms/{roomId}/files | classroom CR, TEACHER | `multipart/form-data` (`file`), optional header `Idempotency-Key` | 201 `FileUploadResponse` (routes to Drive folder when connected, else local) | 400, 401, 403, 409 (expired/handover), 503 |
+| POST | /api/v1/classrooms/{roomId}/assignments/{id}/attachment/detach | assignment author (`CR` blocked on `TEACHER` item) | none | 200 `DetachAttachmentResponse` (`driveFileDeleted: false`, explanation) | 400, 401, 403, 404 |
+| POST | /api/v1/classrooms/{roomId}/assignments/{id}/attachment/reattach/{attachmentId} | assignment author (`CR` blocked on `TEACHER` item) | none | 200 `ClassroomAssignmentResponse` (restores link without duplicating Drive file) | 400, 401, 403, 404, 409 |
