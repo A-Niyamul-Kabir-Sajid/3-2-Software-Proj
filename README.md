@@ -18,10 +18,12 @@ ClassSync is a multi-classroom Progressive Web App built for the **CSE 3220 (Sof
 |---|---|---|---|
 | **Backend API** | `https://classsync-api-86ns.onrender.com/api/v1` | `http://localhost:8080/api/v1` | Configured in [`frontend/js/config.js`](frontend/js/config.js) |
 | **Health Check** | `https://classsync-api-86ns.onrender.com/api/v1/health` | `http://localhost:8080/api/v1/health` | Public `GET` returning `{"status":"UP"}` |
+| **Actuator Health / Info** | `https://classsync-api-86ns.onrender.com/actuator/health` | `http://localhost:8080/actuator/health` | Public probes (`/actuator/health/**`, `/actuator/info`); `/actuator/prometheus` uses HTTP Basic |
 | **Swagger UI (OpenAPI)** | `https://classsync-api-86ns.onrender.com/swagger-ui.html` | `http://localhost:8080/swagger-ui.html` | Interactive API docs (`springdoc-openapi`) |
 | **Frontend PWA** | *Pending final static-site URL* | `http://localhost:3000` | Served via Nginx in Docker or `npx serve frontend` |
-
-> **Note:** Observability (Prometheus + Grafana) and a second cloud deployment (Epic E7) are planned and not yet enabled in [`docker-compose.yml`](docker-compose.yml).
+| **Prometheus** | *(Docker Compose local stack)* | `http://localhost:9090` | Scrapes `app:8080/actuator/prometheus` (`Status → Targets` = `UP`) |
+| **Grafana** | *(Docker Compose local stack)* | `http://localhost:3001` | Preloaded **ClassSync** dashboard (6 live panels) |
+| **Second Deployment** | *Pending second cloud URL (E7-S4)* | — | Same Docker image; verify `/api/v1/health` returns `{"status":"UP"}` |
 
 ---
 
@@ -470,9 +472,11 @@ Historical routes under `/api/v1/subjects`, `/api/v1/routine`, `/api/v1/notices`
 │   │   ├── subject/               # Subjects & teacher mapping
 │   │   ├── upload/                # UploadFacade, validator chain, local & Google Drive storage
 │   │   └── user/                  # User/Role entities & AdminUserController
-│   ├── src/test/java/edu/kuet/classsync/  # 53 test classes (188 unit + integration tests)
+│   ├── src/test/java/edu/kuet/classsync/  # 56 test classes (213 unit + integration tests)
 │   ├── Dockerfile                 # Multi-stage Maven -> JRE Alpine image (non-root)
 │   └── pom.xml
+├── deploy/                        # Second cloud deployment configuration (Railway)
+│   └── railway/railway.json
 ├── docs/                          # Project guideline, API reference, team plan, epic specs
 ├── frontend/                      # Installable vanilla JS PWA + Nginx static bundle
 │   ├── css/theme.css
@@ -481,8 +485,13 @@ Historical routes under `/api/v1/subjects`, `/api/v1/routine`, `/api/v1/notices`
 │   ├── index.html
 │   ├── manifest.webmanifest
 │   └── sw.js
+├── monitoring/                    # Prometheus scrape config + provisioned Grafana datasource & dashboard
+│   ├── prometheus/prometheus.yml
+│   └── grafana/
+│       ├── provisioning/{datasources,dashboards}/
+│       └── dashboards/classsync.json
 ├── .env.example                   # Environment variable template (never commit .env)
-└── docker-compose.yml             # PostgreSQL 16 + Spring Boot API + Nginx frontend
+└── docker-compose.yml             # PostgreSQL 16 + Spring Boot API + Nginx frontend + Prometheus + Grafana
 ```
 
 ---
@@ -495,18 +504,32 @@ Historical routes under `/api/v1/subjects`, `/api/v1/routine`, `/api/v1/notices`
 
 ### Option 1 — Docker Compose (Recommended)
 
-1. Copy the environment template and update values (`DB_PASSWORD`, `JWT_SECRET`, `ADMIN_PASSWORD`, etc.):
+1. Copy the environment template and update values (`DB_PASSWORD`, `JWT_SECRET`, `ADMIN_PASSWORD`, `PROMETHEUS_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, etc.):
    ```bash
    cp .env.example .env
    ```
-2. Build and start PostgreSQL, the Spring Boot API, and the Nginx PWA frontend:
+2. Create the gitignored Prometheus scrape password file (matching `PROMETHEUS_PASSWORD` in `.env`, without a trailing BOM/newline):
+   - **Bash / macOS / Linux:**
+     ```bash
+     mkdir -p .secrets
+     printf '%s' 'change-this-prometheus-password' > .secrets/prometheus_password
+     ```
+   - **Windows PowerShell:**
+     ```powershell
+     New-Item -ItemType Directory -Force -Path .secrets | Out-Null
+     [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".secrets\prometheus_password"), "change-this-prometheus-password", (New-Object System.Text.UTF8Encoding($false)))
+     ```
+3. Build and start PostgreSQL, the Spring Boot API, the Nginx PWA frontend, Prometheus, and Grafana:
    ```bash
    docker compose up --build
    ```
-3. Open the services:
+4. Open the services:
    - **Frontend PWA:** `http://localhost:3000`
    - **Backend API Health:** `http://localhost:8080/api/v1/health`
+   - **Actuator Health:** `http://localhost:8080/actuator/health`
    - **Swagger UI:** `http://localhost:8080/swagger-ui.html`
+   - **Prometheus:** `http://localhost:9090` (`Status → Targets`)
+   - **Grafana:** `http://localhost:3001` (default home dashboard: **ClassSync**)
 
 ### Option 2 — Run Without Docker (PostgreSQL)
 
@@ -535,13 +558,19 @@ Then serve `frontend/` on port `3000` with `npx serve -l 3000 frontend`.
 
 #### Seeded Demo Accounts *(Demo Only — password: `DemoPass123!`)*
 
-| Role | Email | Display Name |
-|---|---|---|
-| `ADMIN` | `admin@classsync.demo` | Demo Admin |
-| `CR` | `cr@classsync.demo` | Rafi (CR) |
-| `TEACHER` | `teacher@classsync.demo` | Dr. Rahman |
-| `STUDENT` | `student1@classsync.demo` | Nadia Student |
-| `STUDENT` | `student2@classsync.demo` | Tariq Student |
+| Role | Email | Display Name | Section |
+|---|---|---|---|
+| `ADMIN` | `admin@classsync.demo` | Demo Admin | — |
+| `CR` | `cr@classsync.demo` | Rafsun Riasat | `SEC - A` |
+| `CR` | `cr2@classsync.demo` | Farhan Sadik | `SEC - B` |
+| `TEACHER` | `teacher@classsync.demo` | Waliul Sir | Staff |
+| `TEACHER` | `nabil.teacher@classsync.demo` | Nabil Faiyaz Sadi Sir | Staff |
+| `TEACHER` | `shawon.teacher@classsync.demo` | Md. Nazirul Hasan Shawon Sir | Staff |
+| `STUDENT` | `alif@classsync.demo` | Alif Al Ahad | `SEC - A` |
+| `STUDENT` | `sulaiman@classsync.demo` | Md. Sulaiman | `SEC - B` |
+| `STUDENT` | `rusho@classsync.demo` | Rusho Podder | `SEC - B` |
+| `STUDENT` | `student1@classsync.demo` | Nadia Student | `SEC - A` |
+| `STUDENT` | `student2@classsync.demo` | Tariq Student | Pending |
 
 > Keep `DEMO_DATA=false` in production once real data exists. See [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) for the full 15-minute presentation walkthrough.
 
@@ -576,6 +605,54 @@ Configure these in `.env` (for Docker Compose) or your deployment environment (R
 | `GOOGLE_DRIVE_REDIRECT_URI` | OAuth callback URL registered in Google Cloud | `http://localhost:3000/drive-callback.html` | No |
 | `GOOGLE_DRIVE_SCOPE` | Google Drive OAuth scope | `https://www.googleapis.com/auth/drive.file` | No |
 | `DRIVE_TOKEN_ENCRYPTION_KEY` | Key used by `TokenEncryptor` (AES-256-GCM) for Drive refresh tokens | `replace-with-random-32-char-secret` | When Drive enabled |
+| `APP_VERSION` | Application version reported by `/actuator/info` | `0.1.0` | No |
+| `PROMETHEUS_USER` | HTTP Basic username for `/actuator/prometheus` | `prometheus` | No |
+| `PROMETHEUS_PASSWORD` | HTTP Basic password for `/actuator/prometheus` (must match `.secrets/prometheus_password`) | `change-this-prometheus-password` | Yes (Monitoring) |
+| `GRAFANA_ADMIN_USER` | Grafana admin login username | `admin` | No |
+| `GRAFANA_ADMIN_PASSWORD` | Grafana admin login password | `change-this-grafana-password` | Yes (Monitoring) |
+
+---
+
+## Monitoring
+
+ClassSync includes full observability via **Spring Boot Actuator**, **Micrometer Prometheus**, **Prometheus**, and **Grafana** in [`docker-compose.yml`](docker-compose.yml).
+
+### 1. Spring Boot Actuator & Custom Metrics
+- **Public health & info:** `GET /actuator/health` (plus Kubernetes-ready `/actuator/health/liveness` and `/actuator/health/readiness`) and `GET /actuator/info` (`info.app.name=ClassSync`, `info.app.version`).
+- **Protected Prometheus scrape endpoint:** `GET /actuator/prometheus` uses dedicated stateless HTTP Basic authentication (`PROMETHEUS_USER` / `PROMETHEUS_PASSWORD` via `PrometheusAuthenticationProvider`); all other `/actuator/**` endpoints (such as `/actuator/metrics`) require a JWT with `ROLE_ADMIN`.
+  ```bash
+  curl http://localhost:8080/actuator/health
+  curl -u prometheus:change-this-prometheus-password http://localhost:8080/actuator/prometheus | head -n 30
+  ```
+- **Custom business counters (`BusinessMetrics`):**
+  - `classsync_notices_total` (registered in Micrometer as `classsync_notices_created`; Prometheus Client 1.x / OpenMetrics reserves `_created` for counter creation timestamps) — incremented on both legacy and classroom notice creation.
+  - `classsync_assignments_completed_total` — incremented when students/CRs complete legacy or classroom assignments.
+  - `classsync_chat_messages_total` — incremented when new classroom or legacy chat messages are sent (deduplicated retries are not double-counted).
+
+### 2. Prometheus (`http://localhost:9090`)
+- Configured in [`monitoring/prometheus/prometheus.yml`](monitoring/prometheus/prometheus.yml) with a `15s` scrape interval targeting `app:8080/actuator/prometheus` and reading the scrape password from the read-only mounted secret file `.secrets/prometheus_password` (gitignored).
+- Open `http://localhost:9090` → **Status → Targets** and verify the **`classsync`** target reports **UP**.
+
+### 3. Grafana (`http://localhost:3001`)
+- Provisioned automatically via [`monitoring/grafana/provisioning/datasources/prometheus.yml`](monitoring/grafana/provisioning/datasources/prometheus.yml) (`uid: prometheus`), [`monitoring/grafana/provisioning/dashboards/dashboards.yml`](monitoring/grafana/provisioning/dashboards/dashboards.yml), and [`monitoring/grafana/dashboards/classsync.json`](monitoring/grafana/dashboards/classsync.json).
+- Sign in at `http://localhost:3001` using `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`. The **ClassSync** dashboard opens as the default home dashboard (also under **Dashboards → ClassSync**) with six live panels:
+  1. **HTTP request rate** — `sum(rate(http_server_requests_seconds_count[1m])) by (uri)`
+  2. **HTTP p95 latency** — `histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[5m])) by (le, uri))` (backed by `management.metrics.distribution.percentiles-histogram.http.server.requests=true`)
+  3. **HTTP 5xx error rate** — `sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) or vector(0)`
+  4. **JVM heap used** — `jvm_memory_used_bytes{area="heap"}`
+  5. **Class activity counters** — `classsync_notices_total`, `classsync_assignments_completed_total`, `classsync_chat_messages_total`
+  6. **Application uptime** — `process_uptime_seconds`
+
+---
+
+## Second Deployment
+
+In addition to the primary **Render** deployment (`https://classsync-api-86ns.onrender.com`), the same multi-stage Docker backend image ([`backend/Dockerfile`](backend/Dockerfile)) supports deploying to a second cloud platform with managed PostgreSQL and the same environment variables (`SPRING_PROFILES_ACTIVE=prod`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ALLOWED_ORIGIN`, `PROMETHEUS_USER`, `PROMETHEUS_PASSWORD`).
+
+- **Config File:** [`deploy/railway/railway.json`](deploy/railway/railway.json) (Docker builder, `/api/v1/health` healthcheck, `ON_FAILURE` restart policy) alongside [`backend/Dockerfile`](backend/Dockerfile) and [`frontend/Dockerfile`](frontend/Dockerfile).
+- **Walkthrough:** See [`docs/RAILWAY_DEPLOYMENT.md`](docs/RAILWAY_DEPLOYMENT.md) for the step-by-step Railway setup (managed Postgres + `/backend` Docker service + `/frontend` static service).
+- **Live Second Deployment URL:** *Pending URL — update here once verified.*
+- **Verification:** Open `<second-deployment-url>/api/v1/health` and confirm `{"status":"UP"}` (and `<second-deployment-url>/actuator/health` returns `{"status":"UP"}`).
 
 ---
 
@@ -588,7 +665,7 @@ cd backend
 mvn clean verify
 ```
 
-- **Verified Test Suite:** **188 tests** across **53 test classes** (**114 unit tests** using JUnit 5 + Mockito and **74 integration tests** using `@SpringBootTest` + MockMvc).
+- **Verified Test Suite:** **213 tests** across **56 test classes** (**123 unit tests** using JUnit 5 + Mockito and **90 integration tests** using `@SpringBootTest` + MockMvc).
 - **JDK Compatibility:** `maven-surefire-plugin` passes `-Dnet.bytebuddy.experimental=true` in [`backend/pom.xml`](backend/pom.xml) so local developers running newer JDKs can execute Mockito tests cleanly while CI enforces Temurin JDK 17.
 
 ---
@@ -603,7 +680,7 @@ mvn clean verify
 ### CI Pipeline ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
 Triggers on `push` and `pull_request` targeting `develop` or `main` (plus manual `workflow_dispatch`):
 1. **`build-and-test`** (`ubuntu-latest`, Temurin JDK 17 with Maven cache): runs `mvn -B clean verify` in `backend/`, uploads Surefire reports as workflow artifacts, and publishes JUnit test summaries.
-2. **`docker-build`** (`needs: build-and-test`): builds the multi-stage backend Docker image (`docker build -t classsync-api:ci ./backend`) only after all 188 tests pass.
+2. **`docker-build`** (`needs: build-and-test`): builds the multi-stage backend Docker image (`docker build -t classsync-api:ci ./backend`) only after all 213 tests pass.
 
 ---
 

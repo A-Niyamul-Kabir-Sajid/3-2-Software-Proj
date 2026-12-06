@@ -6,16 +6,16 @@ How should Epic 7 be shown in the project presentation?
 
 ## Answer
 
-Epic 7 is currently marked **Not done**, so it should be presented as a planned bonus feature unless its implementation is completed before the presentation.
+Epic 7 is currently **In progress** — Spring Boot Actuator, custom Micrometer business counters, Prometheus, provisioned Grafana dashboards, Railway deployment config (`deploy/railway/railway.json`), tests (`ActuatorIT`), and README/API documentation are implemented and verified by Maven tests. Only the live `docker compose up --build` run/screenshot and final Railway live URL remain to mark it **Done**.
 
-If implemented, demonstrate it in this order:
+Demonstrate it in this order:
 
-1. Open `/actuator/health` and show that the application returns `UP`.
-2. Open `/actuator/prometheus` and show that ClassSync metrics are exposed.
+1. Open `/actuator/health` and show that the application returns `UP` (and `/actuator/info` returns `ClassSync` + version).
+2. Open `/actuator/prometheus` (with HTTP Basic credentials `PROMETHEUS_USER` / `PROMETHEUS_PASSWORD`) and show that JVM, HTTP histogram, and ClassSync business metrics (`classsync_notices_total`, `classsync_assignments_completed_total`, `classsync_chat_messages_total`) are exposed.
 3. Open Prometheus at `http://localhost:9090`, then show **Status > Targets** with the `classsync` target marked **UP**.
-4. Open Grafana at `http://localhost:3001` and show the provisioned ClassSync dashboard.
-5. Point out the dashboard panels for HTTP request rate, p95 latency, 5xx errors, JVM heap usage, business counters, and application uptime.
-6. Open the second cloud deployment and show `/api/v1/health` returning `UP`.
+4. Open Grafana at `http://localhost:3001` and show the preloaded **ClassSync** dashboard.
+5. Point out the 6 dashboard panels: HTTP request rate, p95 response latency, 5xx error rate, JVM heap usage, notices/assignments/chat business counters, and application uptime.
+6. Open the second cloud deployment URL (Railway) and show `/api/v1/health` returning `UP`.
 
 Suggested presentation wording:
 

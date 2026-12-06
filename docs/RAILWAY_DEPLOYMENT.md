@@ -12,7 +12,7 @@ Use this walkthrough to run a second copy of ClassSync alongside Render. At the 
 
 ## 2. Deploy the Spring Boot API
 
-Open **api → Settings → Source → Connect Repo**. Select `A-Niyamul-Kabir-Sajid/3-2-Software-Proj` and your release branch. Set **Root Directory** to `/backend`. Railway can now build the existing Java 17 Dockerfile with access to its `pom.xml` and `src/`. Leave the build and start command overrides empty. In **Settings → Deploy**, set **Healthcheck Path** to `/api/v1/health`. [Railway monorepo setup](https://docs.railway.com/deployments/monorepo)
+Open **api → Settings → Source → Connect Repo**. Select `A-Niyamul-Kabir-Sajid/3-2-Software-Proj` and your release branch. Set **Root Directory** to `/backend`. Railway can now build the existing Java 17 Dockerfile with access to its `pom.xml` and `src/` (a reference config-as-code template is also checked in at [`deploy/railway/railway.json`](../deploy/railway/railway.json)). Leave the build and start command overrides empty. In **Settings → Deploy**, set **Healthcheck Path** to `/api/v1/health`. [Railway monorepo setup](https://docs.railway.com/deployments/monorepo)
 
 In **api → Variables → Raw Editor**, enter the following. Replace both password placeholders and the email before deploying. Keep the Railway references exactly as written if your database service is named `Postgres`.
 

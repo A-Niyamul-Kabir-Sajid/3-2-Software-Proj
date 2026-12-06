@@ -62,7 +62,7 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 | E4 | Group Chat & Notifications | Dev3 | `feature/E4-classroom-chat-notifications` | In review |
 | E5 | AI (RAG) Assistant | Dev3 | `feature/E5-rag-assistant` | Done |
 | E6 | Docker, CI/CD & Render Deployment | Dev1 | `feature/E6-docker-cicd` | Not done |
-| E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | Not done |
+| E7 | Bonus: Monitoring & Second Deployment | Dev3 | `feature/E7-observability` | In progress |
 | E8 | Documentation & Demo | Dev2 | `feature/E8-docs` | In review |
 | E9 | Classroom membership and onboarding | Unassigned | `feature/E9-classroom-membership` | In progress |
 | E10 | Durable routine history, preview, undo and redo | Unassigned | Local work on the E9 baseline | Implemented and tested locally |
@@ -75,8 +75,8 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 ## 5. Test count tracker
 | | Target | Current |
 |---|---|---|
-| Unit tests (service layer) | ≥ 20 (aim 25) | 115 |
-| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 79 |
+| Unit tests (service layer) | ≥ 20 (aim 25) | 123 |
+| Integration tests (controller, MockMvc) | ≥ 10 (aim 12) | 90 |
 
 ## 6. Notes / decisions log
 - Classroom Leave Policy & Demo Routine: `POST /api/v1/classrooms/{roomId}/leave` supports pending join-request withdrawal, immediate student/teacher departure (preserving authored coursework), sole-CR/teacher-creator `409` guard with atomic `successorEmail` promotion, E15 Google Drive `HANDOVER_REQUIRED` + refresh-token purge when an owning CR departs, and `AFTER_COMMIT` WebSocket presence eviction (`ClassroomLeavePolicyIT`, 6 ITs). `DemoDataSeeder` + `ClassroomDemoSeeder` seed KUET CSE 3-2 (`SEC - A` & `SEC - B`, 44 slots), CR `Rafsun Riasat`, and teachers `Waliul Sir`, `Nabil Faiyaz Sadi Sir`, and `Md. Nazirul Hasan Shawon Sir`.
@@ -103,3 +103,4 @@ Keep this board, the TEAM_PLAN §6 epic headings and the `| Status |` row of eac
 - E5-S4/S6: focused tests cover action parsing and clarification, routine command undo, lifecycle conflicts, notice creation/undo, role enforcement, and the controller routes.
 - E8 (S1–S3): `README.md` expanded with Live URLs placeholders, team/roles, features, verified design-pattern map, Mermaid Architecture/ER/CI-CD diagrams, and API overview; `docs/API.md` expanded with notice/assistant `curl` examples and audited against merged E1/E2/E3/E5 endpoints (E4/E6/E7 slots marked pending merge/deployment for E8-S4/S5 + final pass).
 - E8 (S4–S5): Added `DemoDataSeeder` (gated by `app.demo-data=true` / `DEMO_DATA`), `DemoDataSeederIT`, `docs/DEMO_SCRIPT.md`, and README run/env-var/Git-workflow/CI-CD sections; Live URLs and E4 demo chat messages to be filled in once E4/E6/E7 merge.
+- E7: Added Spring Boot Actuator + Micrometer Prometheus (`health`, `info`, `prometheus`, `metrics`, health probes, HTTP request percentiles histogram), dedicated HTTP Basic security chain for `/actuator/prometheus` (`PrometheusAuthenticationProvider`) with ADMIN-only guard on remaining `/actuator/**` endpoints, `BusinessMetrics` counters (`classsync_notices_created` exported as `classsync_notices_total` under Prometheus Client 1.x OpenMetrics rules, `classsync_assignments_completed_total`, `classsync_chat_messages_total`) wired across both legacy and classroom-scoped services (`NoticeService`, `AssignmentService`, `ClassroomCourseworkService`, `ClassChatRoom`), Prometheus (`:9090`) and Grafana (`:3001`, datasource `uid: prometheus`, 6-panel `ClassSync` default home dashboard) in `docker-compose.yml` + `monitoring/**`, Railway config (`deploy/railway/railway.json`), `ActuatorIT` (6 ITs) + metric unit test coverage, and Monitoring / Second Deployment docs in `README.md` and `docs/API.md` (pending live second deployment URL and Docker Compose live verification).

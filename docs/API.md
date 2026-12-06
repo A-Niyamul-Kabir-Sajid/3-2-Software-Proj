@@ -266,3 +266,11 @@ WebSocket / STOMP (`/ws`, SockJS):
 | POST | /api/v1/classrooms/{roomId}/leave | classroom member (pending or approved) | optional `{successorEmail?}` (required if caller is the only CR or `teacherCreator` while other approved members remain) | 200 `LeaveResult` (`{roomId, roomName, previousRole, withdrawnRequest, driveHandoverRequired, successorEmail, message}`) | 400 (invalid successor), 401, 403 (not a member), 404, 409 (sole CR / manager must appoint successor while others remain) |
 
 Notes: Pending students withdraw their join request; approved students and teachers leave immediately (preserving authored coursework/chats); departing CR/teacher-creator sole managers must provide an approved student `successorEmail` unless no other approved members remain; if a departing CR owns the classroom's Google Drive connection (`CONNECTED`/`EXPIRED`), Drive transitions to `HANDOVER_REQUIRED` with stored tokens cleared (`folderId` preserved) and active WebSocket room presence is evicted `AFTER_COMMIT`.
+
+## Observability & Actuator (E7)
+| Method | Path | Roles | Request | Success | Errors |
+|---|---|---|---|---|---|
+| GET | /actuator/health | public | none | 200 `{"status":"UP"}` (details shown only when authorized); probes also at `/actuator/health/liveness` and `/actuator/health/readiness` | 503 if DOWN |
+| GET | /actuator/info | public | none | 200 `{"app":{"name":"ClassSync","version":"0.1.0"}}` | — |
+| GET | /actuator/prometheus | HTTP Basic (`PROMETHEUS_USER` / `PROMETHEUS_PASSWORD`) | `Authorization: Basic …` | 200 Prometheus text exposition (`http_server_requests_seconds_*`, `jvm_memory_used_bytes`, `process_uptime_seconds`, `classsync_notices_total`, `classsync_assignments_completed_total`, `classsync_chat_messages_total`) | 401 |
+| GET | /actuator/metrics | `ADMIN` (`Bearer` JWT) | none | 200 `{"names":[...]}` | 401, 403 |

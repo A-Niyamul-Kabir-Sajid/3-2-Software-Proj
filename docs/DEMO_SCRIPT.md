@@ -2,7 +2,7 @@
 
 ## 1. Enabling Demo Seed Data
 
-Start the backend with `DEMO_DATA=true` (`app.demo-data=true`) so [`DemoDataSeeder`](../backend/src/main/java/edu/kuet/classsync/common/config/DemoDataSeeder.java) idempotently seeds users, 3 subjects (`CSE 3220`, `CSE 3201`, `CSE 3207`), 6 routine slots (`SUNDAY`–`THURSDAY`), 3 notices, 3 assignments (2 `PUBLISHED` + 1 `DRAFT`), 1 student completion, 2 comments (`PUBLIC` + `TEACHER_ONLY`), and 1 form.
+Start the backend with `DEMO_DATA=true` (`app.demo-data=true`) so [`DemoDataSeeder`](../backend/src/main/java/edu/kuet/classsync/common/config/DemoDataSeeder.java) and [`ClassroomDemoSeeder`](../backend/src/main/java/edu/kuet/classsync/classroom/ClassroomDemoSeeder.java) idempotently seed a full long-running **`KUET CSE 3-2`** classroom (`SEC - A` & `SEC - B`): 11 demo users (including CRs for both sections), 11 subjects, 44 classroom weekly timetable slots + 2 dated routine exceptions, 6 tagged classroom notices, 8 classroom assignments (published, closed, and draft — all with dummy URLs), per-student/CR completions, public & private threaded discussions, 5 tagged forms with dummy URLs & submissions, 4 polls (open/closed, anonymous/named) with votes, 3 post references, 11 classroom chat messages, and 8 classroom notifications (plus legacy fallback fixtures).
 
 - **Local H2 (no PostgreSQL needed):**
   ```powershell
@@ -16,15 +16,19 @@ Start the backend with `DEMO_DATA=true` (`app.demo-data=true`) so [`DemoDataSeed
 
 All seeded accounts share the demo password **`DemoPass123!`**:
 
-| Role | Email | Display Name | Purpose in Demo |
-|---|---|---|---|
-| `ADMIN` | `admin@classsync.demo` | Demo Admin | Manage user roles & enable/disable accounts |
-| `CR` | `cr@classsync.demo` | Rafsun Riasat | KUET CSE 3-2 routine (`SEC - A` & `SEC - B`), notices, forms, AI actions, CR leave handover |
-| `TEACHER` | `teacher@classsync.demo` | Waliul Sir | AI & AI Lab (`CSE 3209`, `CSE 3210`) coursework, discussions, Drive attachments |
-| `TEACHER` | `nabil.teacher@classsync.demo` | Nabil Faiyaz Sadi Sir | Software Engineering & PM (`CSE 3219`) coursework & private threads |
-| `TEACHER` | `shawon.teacher@classsync.demo` | Md. Nazirul Hasan Shawon Sir | Software Engineering Lab (`CSE 3220`) coursework & discussions |
-| `STUDENT` | `student1@classsync.demo` | Nadia Student | Approved in `SEC - A`, completed 1 assignment, posts private & public questions |
-| `STUDENT` | `student2@classsync.demo` | Tariq Student | Pending join request in `KUET CSE 3-2` for CR approval demo |
+| Role | Email | Display Name | Section | Purpose in Demo |
+|---|---|---|---|---|
+| `ADMIN` | `admin@classsync.demo` | Demo Admin | — | Manage user roles & enable/disable accounts |
+| `CR` | `cr@classsync.demo` | Rafsun Riasat | `SEC - A` | Primary CR (`SEC - A`): routine, notices, forms, polls, AI actions, approve pending requests, mark own tasks complete |
+| `CR` | `cr2@classsync.demo` | Farhan Sadik | `SEC - B` | Second CR (`SEC - B`): SEC - B notices, assignments, seminar form, CR handover & Google Drive handover demo, own completed/pending tasks |
+| `TEACHER` | `teacher@classsync.demo` | Waliul Sir | Staff | AI & AI Lab (`CSE 3209`, `CSE 3210`) notices, published/draft assignments, form, closed named poll, private reply with Md. Sulaiman |
+| `TEACHER` | `nabil.teacher@classsync.demo` | Nabil Faiyaz Sadi Sir | Staff | Software Engineering & PM (`CSE 3219`) notices, published/closed assignments, feedback form, anonymous poll, private reply with Alif Al Ahad |
+| `TEACHER` | `shawon.teacher@classsync.demo` | Md. Nazirul Hasan Shawon Sir | Staff | Software Engineering Lab (`CSE 3220`) demo notices, published/draft assignments, makeup form, named poll, private threads with Rusho & Alif |
+| `STUDENT` | `alif@classsync.demo` | Alif Al Ahad | `SEC - A` | Approved in `SEC - A`, mixed completed & pending assignments/forms, public & private threads, poll votes (can vote live on CT-2 poll), chat history |
+| `STUDENT` | `sulaiman@classsync.demo` | Md. Sulaiman | `SEC - B` | Approved in `SEC - B`, mixed completed & pending assignments/forms, private thread with Waliul Sir, poll votes, chat history |
+| `STUDENT` | `rusho@classsync.demo` | Rusho Podder | `SEC - B` | Approved in `SEC - B`, mixed completed & pending assignments/forms, private thread with Shawon Sir, open polls to vote live, chat history |
+| `STUDENT` | `student1@classsync.demo` | Nadia Student | `SEC - A` | Approved in `SEC - A`, completed tasks, public discussion question, poll votes, chat messages |
+| `STUDENT` | `student2@classsync.demo` | Tariq Student | Pending | Pending join request in `KUET CSE 3-2` for CR approval demo |
 
 ---
 
@@ -71,9 +75,11 @@ All seeded accounts share the demo password **`DemoPass123!`**:
 3. Open **AI Assistant**, ask `"When is CT-2?"`, and point out source citations referencing the seeded notice.
 4. Logged in as `cr@classsync.demo`, send an action prompt (e.g., update a routine room/slot), review the before/after preview card, click **Confirm**, verify the routine updated, and demonstrate **Undo**.
 
-### Min 12–14 · Dev1 & Dev3 — Deployment & Monitoring
-1. Show the live **Render** frontend + backend `/api/v1/health` (`UP`).
-2. Show `docker compose up --build` locally (or running services), **Prometheus** scraping `/actuator/prometheus`, **Grafana** dashboard panels, and the second deployment URL *(once E6/E7 complete)*.
+### Min 12–14 · Dev1 & Dev3 — Deployment & Monitoring (E6 / E7)
+1. **Spring Boot Actuator:** Show `/actuator/health` returning `UP` and `/actuator/prometheus` (HTTP Basic with `PROMETHEUS_USER`/`PROMETHEUS_PASSWORD`) exposing JVM, HTTP histogram, and business metrics (`classsync_notices_total`, `classsync_assignments_completed_total`, `classsync_chat_messages_total`).
+2. **Prometheus:** Open `http://localhost:9090` → **Status → Targets** and show the `classsync` target as **UP**.
+3. **Grafana:** Open `http://localhost:3001` and walk through the preloaded **ClassSync** dashboard: HTTP request rate, p95 response latency, 5xx error rate, JVM heap usage, notices/assignments/chat counters, and application uptime.
+4. **Render & Second Deployment:** Show the primary Render URL and the second cloud deployment URL returning `/api/v1/health` = `UP`.
 
 ### Min 14–15 · All — Design Patterns & Testing Wrap-up
 1. Summarize the implemented GoF/enterprise patterns (Builder, Strategy, Proxy, Composite, Memento, Factory Method, State, Chain of Responsibility, Template Method, Abstract Factory, Facade, Adapter, Command, Mediator/Observer).

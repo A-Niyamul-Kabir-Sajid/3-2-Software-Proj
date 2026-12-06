@@ -169,14 +169,14 @@ This section is the summary. **The detailed, implementable spec for each epic is
 - [ ] E6-S5 CD: on push to `main`, after tests pass, trigger the Render deploy hook (`RENDER_DEPLOY_HOOK_URL` secret)
 - [ ] E6-S6 Verify the live URL and record it in the README
 
-### E7 — Bonus: Monitoring & Second Deployment · **Dev3** · `feature/E7-observability` · Status: **Not done**
+### E7 — Bonus: Monitoring & Second Deployment · **Dev3** · `feature/E7-observability` · Status: **In progress**
 
 > **Full spec:** [epics/E7-observability.md](epics/E7-observability.md)
-- [ ] E7-S1 Spring Boot Actuator (`health`, `info`, `prometheus`) with secured endpoints
-- [ ] E7-S2 Micrometer Prometheus registry + `monitoring/prometheus.yml` + a Prometheus service in compose
-- [ ] E7-S3 Grafana service in compose + provisioned datasource + dashboard JSON (requests, latency, JVM)
-- [ ] E7-S4 Second deployment (Railway / Fly.io / Koyeb …) + its config file
-- [ ] E7-S5 Document monitoring and the second deployment in the README
+- [x] E7-S1 Spring Boot Actuator (`health`, `info`, `prometheus`, `metrics`), HTTP Basic on `/actuator/prometheus`, and `BusinessMetrics` counters across classroom & legacy services
+- [x] E7-S2 Micrometer Prometheus registry + `monitoring/prometheus/prometheus.yml` + `prometheus` service in compose
+- [x] E7-S3 Grafana service in compose + provisioned datasource (`uid: prometheus`) + 6-panel `classsync.json` dashboard
+- [ ] E7-S4 Second deployment (Railway / Fly.io / Koyeb …) live URL wired and verified
+- [x] E7-S5 Document monitoring and the second deployment in the README
 
 ### E8 — Documentation & Demo · **Dev2** · `feature/E8-docs` · Status: **In review**
 
