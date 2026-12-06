@@ -118,17 +118,30 @@
       ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
   };
   const clarifiedPrompt = (context, answer) => {
-    if (/^\s*(set|update|cancel|reschedule|move|shift|change|post\s+(?:a\s+)?notice|what|when|where|why|how|who|can|is|do|does)\b/i.test(answer)) {
-      return answer;
+    const trimmed = answer.trim();
+    if (/^\s*(add|create|post|publish|make|new|announce|schedule|insert|set|update|extend|postpone|edit|modify|cancel|reschedule|move|shift|change|what|when|where|why|how|who|which|can|could|would|is|are|do|does|did|show|list|tell)\b/i.test(trimmed)) {
+      return trimmed;
     }
-    if (/^\s*\d{1,2}:\d{2}\s*$/.test(answer)) {
-      const needsCurrentTime = /which .*slot|couldn't find that start time|current start time/i.test(context.question);
-      return `${context.prompt} ${needsCurrentTime ? 'from' : 'to'} ${answer.trim()}`;
+    if (/^https?:\/\/\S+$/i.test(trimmed) && /url|link/i.test(context.question)) {
+      return `${context.prompt} url ${trimmed}`;
+    }
+    if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s*-\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?$/i.test(trimmed)) {
+      const needsCurrentTime = /which .*slot|couldn't find that start time|current (?:start )?time/i.test(context.question);
+      return `${context.prompt} ${needsCurrentTime ? 'from' : 'to'} ${trimmed}`;
     }
     if (/what should the notice say|notice title and body/i.test(context.question)) {
-      return `Post notice: ${answer}`;
+      return `Post notice: ${trimmed}`;
     }
-    return `${context.prompt} ${answer}`;
+    if (/at least two poll options/i.test(context.question) && !/^options\b/i.test(trimmed)) {
+      return `${context.prompt} options: ${trimmed}`;
+    }
+    if (/deadline date and time/i.test(context.question) && !/^(?:deadline|due)\b/i.test(trimmed)) {
+      return `${context.prompt} deadline ${trimmed}`;
+    }
+    if (/which room/i.test(context.question) && !/^(?:room|rm)\b/i.test(trimmed)) {
+      return `${context.prompt} room ${trimmed}`;
+    }
+    return `${context.prompt} ${trimmed}`;
   };
 
   const noticeCard = (n, showActions = false) => {
@@ -926,17 +939,25 @@
       }
       const warningsHtml = (action.warnings || []).length
         ? `<p class="err" style="margin-top:6px">${action.warnings.map(w => esc(w)).join('<br>')}</p>` : '';
+      const statusBadge = `<span class="tag ast-status ast-status-${esc(String(action.status || 'PENDING').toLowerCase())}">${esc(action.status || 'PENDING')}</span>`;
+      const isCreate = action.before === null || action.before === undefined;
+      const diffHtml = isCreate
+        ? `<div class="assistant-diff-grid single"><section><small>Proposed new item</small>${assistantPreview(action.after)}</section></div>`
+        : `<div class="assistant-diff-grid">
+            <section><small>Before</small>${assistantPreview(action.before)}</section>
+            <section><small>After</small>${assistantPreview(action.after)}</section>
+          </div>`;
       actionCard = `<div class="assistant-preview">
-        <div class="row-wrap" style="justify-content:space-between;align-items:center">
+        <div class="row-wrap" style="justify-content:space-between;align-items:center;gap:6px">
           <strong>${esc(action.summary)}</strong>
-          <span class="tag">${esc(action.scope)} · ${esc(action.timeZone || 'Asia/Dhaka')}</span>
+          <div class="row-wrap" style="gap:6px;align-items:center">
+            ${statusBadge}
+            <span class="tag">${esc(action.scope)} · ${esc(action.timeZone || 'Asia/Dhaka')}</span>
+          </div>
         </div>
         ${action.audienceSummary ? `<p class="sub" style="margin:4px 0">Audience: ${esc(action.audienceSummary)}</p>` : ''}
         ${warningsHtml}
-        <div class="assistant-diff-grid">
-          <section><small>Before</small>${assistantPreview(action.before)}</section>
-          <section><small>After</small>${assistantPreview(action.after)}</section>
-        </div>
+        ${diffHtml}
         ${controls}
       </div>`;
     }
@@ -948,10 +969,54 @@
     const { room } = workspace;
     const msgs = workspace.assistantMessages || [];
     const hint = room.role === 'CR'
-      ? 'Ask about this classroom, or say e.g. "Cancel Sadia ma\'am\'s Thursday class" or "Reschedule Sadia ma\'am\'s Thursday class to 14:00".'
+      ? 'Ask about this classroom, or run confirmed actions like "Post notice: ...", "Add assignment: ...", "Add form: ...", "Create poll: ...", "Add class ...", "Cancel ...", or "Reschedule ...".'
       : room.role === 'TEACHER'
-        ? 'Ask about this classroom, or say e.g. "Set the form URL to https://..., assignment URL to https://... and deadline to Friday at 5".'
-        : 'Ask a question about this classroom\'s notices, assignments, forms, or routine.';
+        ? 'Ask about this classroom, or run confirmed actions like "Post notice: ...", "Add assignment: ...", "Add form: ...", "Create poll: ...", or "Update assignment deadline to Friday at 5pm".'
+        : 'Ask a question about this classroom\'s notices, assignments, forms, polls, or routine (e.g. "routine sunday" then "Section B").';
+    const suggestions = room.role === 'CR'
+      ? [
+          { tag: 'Routine Q&A', prompt: 'routine sunday', send: true },
+          { tag: 'Add Notice', prompt: 'Post pinned notice for Section 1: Lab Room Change: Lab starts at 10:00 in B-306' },
+          { tag: 'Update Notice', prompt: "Update notice 'Lab Room Change': Lab moved to Room B-308" },
+          { tag: 'Pin Notice', prompt: 'Pin notice Lab Room Change' },
+          { tag: 'Add Assignment', prompt: 'Add assignment: Socket Lab 4 due Friday at 5pm link https://demo.classsync.kuet.edu/lab4 for Section A' },
+          { tag: 'Update Deadline', prompt: 'Extend Socket Lab assignment deadline to Friday at 6pm' },
+          { tag: 'Add Form', prompt: 'Add form: Viva Slot Form url https://forms.demo.classsync.kuet.edu/viva deadline Friday at 5pm' },
+          { tag: 'Add Poll', prompt: 'Create anonymous poll: Best makeup slot? options: Sunday 2pm, Monday 3pm' },
+          { tag: 'Add Routine Slot', prompt: 'Add class CSE 3209 in Section 1 on Thursday 14:00-15:00 room B-306' },
+          { tag: 'Cancel Class', prompt: "Cancel tomorrow's CSE 3209 class in Section A" },
+          { tag: 'Move / Reschedule', prompt: "Move Thursday's CSE 3209 class in Section A to room 405" }
+        ]
+      : room.role === 'TEACHER'
+        ? [
+            { tag: 'Routine Q&A', prompt: 'routine today', send: true },
+            { tag: 'Add Notice', prompt: 'Post pinned notice for Section 1: Lab Room Change: Lab starts at 10:00 in B-306' },
+            { tag: 'Update Notice', prompt: "Update notice 'Lab Room Change': Lab moved to Room B-308" },
+            { tag: 'Pin Notice', prompt: 'Pin notice Lab Room Change' },
+            { tag: 'Add Assignment', prompt: 'Add assignment: Socket Lab 4 due Friday at 5pm link https://demo.classsync.kuet.edu/lab4 for Section A' },
+            { tag: 'Update Deadline', prompt: 'Extend Socket Lab assignment deadline to Friday at 6pm' },
+            { tag: 'Add Form', prompt: 'Add form: Viva Slot Form url https://forms.demo.classsync.kuet.edu/viva deadline Friday at 5pm' },
+            { tag: 'Add Poll', prompt: 'Create anonymous poll: Best makeup slot? options: Sunday 2pm, Monday 3pm' }
+          ]
+        : [
+            { tag: 'Routine Q&A', prompt: 'routine sunday', send: true },
+            { tag: 'Follow-up Section', prompt: 'Section B', send: true },
+            { tag: 'Assignments', prompt: 'What assignments do we have?', send: true },
+            { tag: 'Open Forms', prompt: 'What forms are open?', send: true },
+            { tag: 'Recent Notices', prompt: 'What are the latest notices?', send: true }
+          ];
+    const suggestionsOpen = Boolean(workspace.assistantSuggestionsOpen);
+    const suggestionsHtml = `<div class="assistant-suggestions-wrap">
+      <button class="btn xs ghost assistant-suggestions-toggle" type="button" id="toggleRoomAssistantSuggestions" aria-expanded="${suggestionsOpen ? 'true' : 'false'}">
+        ${suggestionsOpen ? 'Hide prompt suggestions ▴' : `Prompt suggestions (${suggestions.length}) ▾`}
+      </button>
+      ${suggestionsOpen ? `<div class="assistant-suggestions-list" role="list">${suggestions.map(item => `
+        <button class="assistant-suggestion-item" type="button" role="listitem" data-ast-prompt="${esc(item.prompt)}" ${item.send ? 'data-ast-send="1"' : 'data-ast-fill="1"'}>
+          <span class="assistant-suggestion-tag">${esc(item.tag)}</span>
+          <span class="assistant-suggestion-text">${esc(item.prompt)}</span>
+        </button>`).join('')}
+      </div>` : ''}
+    </div>`;
     const messagesHtml = msgs.length
       ? msgs.map(renderRoomAssistantMessage).join('')
       : `<div class="msg ai"><small>Classroom assistant</small>${esc(hint)}</div>`;
@@ -962,8 +1027,9 @@
         <h2 style="margin:0">Classroom AI assistant</h2>
         ${msgs.length ? '<button class="btn xs ghost" type="button" id="clearRoomAssistant">Clear chat</button>' : ''}
       </div>
-      <p class="sub" style="margin-top:6px">Classroom-scoped Q&A, follow-up context, and confirmed changes. Nothing mutates or notifies until you confirm.</p>
+      <p class="sub" style="margin-top:6px">Classroom-scoped Q&A, follow-up context, and confirmed actions (add/update notice, assignment, form, poll, routine slot, or cancel/reschedule). Nothing mutates or notifies until you confirm.</p>
       <div class="card chat" id="roomAssistantMsgs" aria-live="polite" style="margin-top:8px">${messagesHtml}</div>
+      ${suggestionsHtml}
       ${workspace.assistantError ? `<p class="err" role="alert" style="margin-top:8px">${esc(workspace.assistantError)}</p>` : ''}
       <form class="row" id="roomAssistantForm" style="margin-top:8px">
         <input id="roomAssistantInput" placeholder="Ask or instruct in ${esc(room.name)}…" autocomplete="off" ${workspace.assistantLoading ? 'disabled' : ''}>
@@ -3136,6 +3202,32 @@
           workspace.assistantError = '';
           draw(v);
         };
+        if ($('#toggleRoomAssistantSuggestions')) $('#toggleRoomAssistantSuggestions').onclick = () => {
+          workspace.assistantSuggestionsOpen = !workspace.assistantSuggestionsOpen;
+          draw(v);
+        };
+        document.querySelectorAll('[data-ast-prompt]').forEach(chip => {
+          chip.onclick = () => {
+            if (workspace.assistantLoading) return;
+            const chosenPrompt = chip.dataset.astPrompt || '';
+            const shouldSend = chip.dataset.astSend === '1';
+            workspace.assistantSuggestionsOpen = false;
+            draw(v);
+            const input = $('#roomAssistantInput');
+            if (!input) return;
+            input.value = chosenPrompt;
+            if (shouldSend) {
+              $('#roomAssistantForm')?.requestSubmit();
+            } else {
+              input.focus();
+              input.setSelectionRange(input.value.length, input.value.length);
+            }
+          };
+        });
+        const astBox = $('#roomAssistantMsgs');
+        if (astBox && (workspace.assistantMessages || []).length) {
+          astBox.scrollTop = astBox.scrollHeight;
+        }
         if ($('#roomAssistantForm')) $('#roomAssistantForm').onsubmit = async e => {
           e.preventDefault();
           const input = $('#roomAssistantInput');

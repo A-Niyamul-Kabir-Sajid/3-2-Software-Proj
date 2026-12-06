@@ -56,6 +56,7 @@ public class DemoDataSeeder implements ApplicationRunner {
     public static final String DEMO_PASSWORD = "DemoPass123!";
     public static final String ADMIN_EMAIL = "admin@classsync.demo";
     public static final String CR_EMAIL = "cr@classsync.demo";
+    public static final String CR2_EMAIL = "cr2@classsync.demo";
     public static final String TEACHER_EMAIL = "teacher@classsync.demo";
     public static final String NABIL_TEACHER_EMAIL = "nabil.teacher@classsync.demo";
     public static final String SHAWON_TEACHER_EMAIL = "shawon.teacher@classsync.demo";
@@ -63,6 +64,9 @@ public class DemoDataSeeder implements ApplicationRunner {
     private static final String LEGACY_SHAWON_EMAIL = "shaown.teacher@classsync.demo";
     public static final String STUDENT1_EMAIL = "student1@classsync.demo";
     public static final String STUDENT2_EMAIL = "student2@classsync.demo";
+    public static final String ALIF_STUDENT_EMAIL = "alif@classsync.demo";
+    public static final String SULAIMAN_STUDENT_EMAIL = "sulaiman@classsync.demo";
+    public static final String RUSHO_STUDENT_EMAIL = "rusho@classsync.demo";
 
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
@@ -108,12 +112,20 @@ public class DemoDataSeeder implements ApplicationRunner {
 
         ensureUser("Demo Admin", ADMIN_EMAIL, RoleName.ADMIN);
         User cr = ensureUser("Rafsun Riasat", CR_EMAIL, RoleName.CR);
+        boolean cr2NewlyCreated = userRepository.findByEmail(User.normalizeEmail(CR2_EMAIL)).isEmpty();
+        User cr2 = ensureUser("Farhan Sadik", CR2_EMAIL, RoleName.CR);
         User waliulSir = ensureUser("Waliul Sir", TEACHER_EMAIL, RoleName.TEACHER);
         User nabilSir = ensureUser("Nabil Faiyaz Sadi Sir", NABIL_TEACHER_EMAIL, RoleName.TEACHER);
         migrateLegacyShawonAccount();
         User shawonSir = ensureUser(SHAWON_TEACHER_NAME, SHAWON_TEACHER_EMAIL, RoleName.TEACHER);
         User student1 = ensureUser("Nadia Student", STUDENT1_EMAIL, RoleName.STUDENT);
         User student2 = ensureUser("Tariq Student", STUDENT2_EMAIL, RoleName.STUDENT);
+        boolean alifNewlyCreated = userRepository.findByEmail(User.normalizeEmail(ALIF_STUDENT_EMAIL)).isEmpty();
+        User alif = ensureUser("Alif Al Ahad", ALIF_STUDENT_EMAIL, RoleName.STUDENT);
+        boolean sulaimanNewlyCreated = userRepository.findByEmail(User.normalizeEmail(SULAIMAN_STUDENT_EMAIL)).isEmpty();
+        User sulaiman = ensureUser("Md. Sulaiman", SULAIMAN_STUDENT_EMAIL, RoleName.STUDENT);
+        boolean rushoNewlyCreated = userRepository.findByEmail(User.normalizeEmail(RUSHO_STUDENT_EMAIL)).isEmpty();
+        User rusho = ensureUser("Rusho Podder", RUSHO_STUDENT_EMAIL, RoleName.STUDENT);
 
         Map<String, Subject> subjects = new LinkedHashMap<>();
         subjects.put("CSE 3200", ensureSubject("CSE 3200", "System Development Project", List.of()));
@@ -133,10 +145,17 @@ public class DemoDataSeeder implements ApplicationRunner {
         Subject seTheory = subjects.get("CSE 3219");
 
         seedLegacyRoutineSlots(ai, seTheory, seLab, waliulSir, nabilSir, shawonSir);
-        classroomDemoSeeder.seedKuetCse32Classroom(cr, waliulSir, nabilSir, shawonSir, student1, student2, subjects);
         seedNotices(cr, waliulSir);
         seedAssignmentsAndComments(seLab, ai, seTheory, shawonSir, cr, student1);
         seedForms(cr);
+        classroomDemoSeeder.seedKuetCse32Classroom(
+                cr, cr2, cr2NewlyCreated,
+                waliulSir, nabilSir, shawonSir,
+                student1, student2,
+                alif, alifNewlyCreated,
+                sulaiman, sulaimanNewlyCreated,
+                rusho, rushoNewlyCreated,
+                subjects);
 
         log.info("Demo data check complete (users: {}, subjects: {}, routineSlots: {}, notices: {}, assignments: {}, forms: {})",
                 userRepository.count(), subjectRepository.count(), routineSlotRepository.count(),
@@ -208,7 +227,7 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     private void seedNotices(User cr, User teacher) {
-        if (noticeRepository.count() > 0) {
+        if (!noticeRepository.findByClassroomIsNull().isEmpty()) {
             return;
         }
         noticeRepository.saveAll(List.of(
@@ -232,7 +251,9 @@ public class DemoDataSeeder implements ApplicationRunner {
 
     private void seedAssignmentsAndComments(Subject seLab, Subject ai, Subject seTheory,
                                             User teacher, User cr, User student1) {
-        if (assignmentRepository.count() > 0) {
+        boolean hasLegacyAssignments = assignmentRepository.findAll().stream()
+                .anyMatch(a -> a.getClassroom() == null);
+        if (hasLegacyAssignments) {
             return;
         }
         Instant now = Instant.now();
@@ -243,7 +264,7 @@ public class DemoDataSeeder implements ApplicationRunner {
                 .subject(ai)
                 .author(teacher)
                 .dueAt(now.plus(5, ChronoUnit.DAYS))
-                .link("https://example.edu/cse3209/lab-guide")
+                .link("https://demo.classsync.kuet.edu/assignments/cse3209-astar-guide")
                 .status(AssignmentStatus.PUBLISHED)
                 .build());
 
@@ -253,6 +274,7 @@ public class DemoDataSeeder implements ApplicationRunner {
                 .subject(seLab)
                 .author(teacher)
                 .dueAt(now.plus(10, ChronoUnit.DAYS))
+                .link("https://demo.classsync.kuet.edu/assignments/cse3220-api-review")
                 .status(AssignmentStatus.PUBLISHED)
                 .build());
 
@@ -262,6 +284,7 @@ public class DemoDataSeeder implements ApplicationRunner {
                 .subject(seTheory)
                 .author(teacher)
                 .dueAt(now.plus(14, ChronoUnit.DAYS))
+                .link("https://demo.classsync.kuet.edu/assignments/cse3219-patterns-checklist")
                 .status(AssignmentStatus.DRAFT)
                 .build());
 
@@ -282,13 +305,15 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     private void seedForms(User cr) {
-        if (classFormRepository.count() > 0) {
+        boolean hasLegacyForms = classFormRepository.findAll().stream()
+                .anyMatch(f -> f.getClassroom() == null);
+        if (hasLegacyForms) {
             return;
         }
         classFormRepository.save(new ClassForm(
                 "Project Team & Presentation Slot Registration",
                 "Fill out your 3-member group details and preferred 15-minute presentation window.",
-                "https://forms.gle/classsync-demo-form",
+                "https://forms.demo.classsync.kuet.edu/project-presentation-slots",
                 Instant.now().plus(14, ChronoUnit.DAYS),
                 cr));
     }

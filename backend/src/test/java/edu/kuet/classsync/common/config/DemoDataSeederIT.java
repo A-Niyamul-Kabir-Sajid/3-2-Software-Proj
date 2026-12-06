@@ -8,9 +8,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import edu.kuet.classsync.assignment.entity.AssignmentStatus;
 import edu.kuet.classsync.assignment.repository.AssignmentRepository;
 import edu.kuet.classsync.assignment.repository.SubmissionRepository;
+import edu.kuet.classsync.chat.repository.ChatMessageRepository;
+import edu.kuet.classsync.classroom.feed.PostReferenceRepository;
+import edu.kuet.classsync.classroom.notification.ClassroomNotificationRepository;
 import edu.kuet.classsync.comment.repository.CommentRepository;
 import edu.kuet.classsync.form.repository.ClassFormRepository;
+import edu.kuet.classsync.form.repository.FormResponseRepository;
 import edu.kuet.classsync.notice.repository.NoticeRepository;
+import edu.kuet.classsync.poll.PollRepository;
+import edu.kuet.classsync.routine.repository.RoutineExceptionRepository;
 import edu.kuet.classsync.routine.repository.RoutineSlotRepository;
 import edu.kuet.classsync.subject.repository.SubjectRepository;
 import edu.kuet.classsync.support.IntegrationTest;
@@ -36,11 +42,17 @@ class DemoDataSeederIT {
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired SubjectRepository subjectRepository;
     @Autowired RoutineSlotRepository routineSlotRepository;
+    @Autowired RoutineExceptionRepository routineExceptionRepository;
     @Autowired NoticeRepository noticeRepository;
     @Autowired AssignmentRepository assignmentRepository;
     @Autowired SubmissionRepository submissionRepository;
     @Autowired CommentRepository commentRepository;
     @Autowired ClassFormRepository classFormRepository;
+    @Autowired FormResponseRepository formResponseRepository;
+    @Autowired PollRepository pollRepository;
+    @Autowired PostReferenceRepository postReferenceRepository;
+    @Autowired ChatMessageRepository chatMessageRepository;
+    @Autowired ClassroomNotificationRepository notificationRepository;
     @Autowired MockMvc mvc;
 
     @Test
@@ -56,6 +68,11 @@ class DemoDataSeederIT {
                 .satisfies(u -> {
                     assertThat(u.hasRole(RoleName.CR)).isTrue();
                     assertThat(u.getName()).isEqualTo("Rafsun Riasat");
+                });
+        assertThat(userRepository.findByEmail(DemoDataSeeder.CR2_EMAIL)).get()
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.CR)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Farhan Sadik");
                 });
         assertThat(userRepository.findByEmail(DemoDataSeeder.TEACHER_EMAIL)).get()
                 .satisfies(u -> {
@@ -76,16 +93,42 @@ class DemoDataSeederIT {
                 .matches(u -> u.hasRole(RoleName.STUDENT));
         assertThat(userRepository.findByEmail(DemoDataSeeder.STUDENT2_EMAIL)).get()
                 .matches(u -> u.hasRole(RoleName.STUDENT));
+        assertThat(userRepository.findByEmail(DemoDataSeeder.ALIF_STUDENT_EMAIL)).get()
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.STUDENT)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Alif Al Ahad");
+                });
+        assertThat(userRepository.findByEmail(DemoDataSeeder.SULAIMAN_STUDENT_EMAIL)).get()
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.STUDENT)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Md. Sulaiman");
+                });
+        assertThat(userRepository.findByEmail(DemoDataSeeder.RUSHO_STUDENT_EMAIL)).get()
+                .satisfies(u -> {
+                    assertThat(u.hasRole(RoleName.STUDENT)).isTrue();
+                    assertThat(u.getName()).isEqualTo("Rusho Podder");
+                });
 
         assertThat(subjectRepository.count()).isEqualTo(11);
         assertThat(routineSlotRepository.count()).isEqualTo(50);
-        assertThat(noticeRepository.count()).isEqualTo(3);
-        assertThat(assignmentRepository.count()).isEqualTo(3);
-        assertThat(assignmentRepository.findAllByStatus(AssignmentStatus.PUBLISHED)).hasSize(2);
-        assertThat(assignmentRepository.findAllByStatus(AssignmentStatus.DRAFT)).hasSize(1);
-        assertThat(submissionRepository.count()).isEqualTo(1);
-        assertThat(commentRepository.count()).isEqualTo(2);
-        assertThat(classFormRepository.count()).isEqualTo(1);
+        assertThat(routineExceptionRepository.count()).isEqualTo(2);
+        assertThat(noticeRepository.count()).isEqualTo(9);
+        assertThat(assignmentRepository.count()).isEqualTo(11);
+        assertThat(assignmentRepository.findAllByStatus(AssignmentStatus.PUBLISHED)).hasSize(7);
+        assertThat(assignmentRepository.findAllByStatus(AssignmentStatus.DRAFT)).hasSize(3);
+        assertThat(assignmentRepository.findAllByStatus(AssignmentStatus.CLOSED)).hasSize(1);
+        assertThat(assignmentRepository.findAll())
+                .allSatisfy(a -> assertThat(a.getLink()).startsWith("https://"));
+        assertThat(submissionRepository.count()).isEqualTo(14);
+        assertThat(commentRepository.count()).isEqualTo(14);
+        assertThat(classFormRepository.count()).isEqualTo(6);
+        assertThat(classFormRepository.findAll())
+                .allSatisfy(f -> assertThat(f.getUrl()).startsWith("https://"));
+        assertThat(formResponseRepository.count()).isEqualTo(11);
+        assertThat(pollRepository.count()).isEqualTo(4);
+        assertThat(postReferenceRepository.count()).isEqualTo(3);
+        assertThat(chatMessageRepository.count()).isEqualTo(11);
+        assertThat(notificationRepository.count()).isEqualTo(8);
 
         assertThat(classroomSlotTeacherClashes()).isEmpty();
 
@@ -95,11 +138,17 @@ class DemoDataSeederIT {
         assertThat(userRepository.count()).isEqualTo(usersBefore);
         assertThat(subjectRepository.count()).isEqualTo(11);
         assertThat(routineSlotRepository.count()).isEqualTo(50);
-        assertThat(noticeRepository.count()).isEqualTo(3);
-        assertThat(assignmentRepository.count()).isEqualTo(3);
-        assertThat(submissionRepository.count()).isEqualTo(1);
-        assertThat(commentRepository.count()).isEqualTo(2);
-        assertThat(classFormRepository.count()).isEqualTo(1);
+        assertThat(routineExceptionRepository.count()).isEqualTo(2);
+        assertThat(noticeRepository.count()).isEqualTo(9);
+        assertThat(assignmentRepository.count()).isEqualTo(11);
+        assertThat(submissionRepository.count()).isEqualTo(14);
+        assertThat(commentRepository.count()).isEqualTo(14);
+        assertThat(classFormRepository.count()).isEqualTo(6);
+        assertThat(formResponseRepository.count()).isEqualTo(11);
+        assertThat(pollRepository.count()).isEqualTo(4);
+        assertThat(postReferenceRepository.count()).isEqualTo(3);
+        assertThat(chatMessageRepository.count()).isEqualTo(11);
+        assertThat(notificationRepository.count()).isEqualTo(8);
     }
 
     /** Pairs of classroom routine slots where the same teacher overlaps on the same day. */
@@ -124,7 +173,7 @@ class DemoDataSeederIT {
     }
 
     @Test
-    void demoCrAccount_canLoginViaApi() throws Exception {
+    void demoAccounts_canLoginViaApi() throws Exception {
         mvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -135,5 +184,32 @@ class DemoDataSeederIT {
                 .andExpect(jsonPath("$.user.email").value(DemoDataSeeder.CR_EMAIL))
                 .andExpect(jsonPath("$.user.name").value("Rafsun Riasat"))
                 .andExpect(jsonPath("$.user.roles[0]").value("CR"));
+
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"%s"}
+                                """.formatted(DemoDataSeeder.CR2_EMAIL, DemoDataSeeder.DEMO_PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.user.email").value(DemoDataSeeder.CR2_EMAIL))
+                .andExpect(jsonPath("$.user.name").value("Farhan Sadik"))
+                .andExpect(jsonPath("$.user.roles[0]").value("CR"));
+
+        for (String[] student : new String[][] {
+                {DemoDataSeeder.ALIF_STUDENT_EMAIL, "Alif Al Ahad"},
+                {DemoDataSeeder.SULAIMAN_STUDENT_EMAIL, "Md. Sulaiman"},
+                {DemoDataSeeder.RUSHO_STUDENT_EMAIL, "Rusho Podder"}
+        }) {
+            mvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"%s"}
+                                    """.formatted(student[0], DemoDataSeeder.DEMO_PASSWORD)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.token").isNotEmpty())
+                    .andExpect(jsonPath("$.user.name").value(student[1]))
+                    .andExpect(jsonPath("$.user.roles[0]").value("STUDENT"));
+        }
     }
 }

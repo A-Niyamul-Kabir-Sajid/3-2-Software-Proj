@@ -7,6 +7,7 @@ import java.util.Optional;
 
 interface ClassroomRepository extends JpaRepository<Classroom, Long> {
     boolean existsByCreatorIdAndNameAndLegacyMarkerIsNull(Long creatorId, String name);
+    Optional<Classroom> findFirstByCreatorIdAndNameAndLegacyMarkerIsNull(Long creatorId, String name);
     Optional<Classroom> findByLegacyMarker(String marker);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Classroom> findByStudentKey(String studentKey);

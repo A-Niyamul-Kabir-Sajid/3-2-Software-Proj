@@ -19,6 +19,7 @@ import edu.kuet.classsync.comment.repository.CommentRepository;
 import edu.kuet.classsync.form.entity.ClassForm;
 import edu.kuet.classsync.form.repository.ClassFormRepository;
 import edu.kuet.classsync.notice.repository.NoticeRepository;
+import edu.kuet.classsync.poll.PollRepository;
 import edu.kuet.classsync.rag.action.AssistantActionRepository;
 import edu.kuet.classsync.routine.entity.RoutineException;
 import edu.kuet.classsync.routine.entity.RoutineExceptionType;
@@ -81,6 +82,7 @@ class ClassroomAssistantControllerIT {
     @Autowired AssignmentRepository assignmentRepository;
     @Autowired ClassFormRepository formRepository;
     @Autowired NoticeRepository noticeRepository;
+    @Autowired PollRepository pollRepository;
 
     @AfterEach
     void cleanup() {
@@ -94,6 +96,7 @@ class ClassroomAssistantControllerIT {
         assignmentRepository.deleteAll();
         formRepository.deleteAll();
         noticeRepository.deleteAll();
+        pollRepository.deleteAll();
     }
 
     @Test
@@ -640,6 +643,237 @@ class ClassroomAssistantControllerIT {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void creationActions_noticeAssignmentFormPollAndRoutineSlot_previewConfirmUndoRedoAndRbac() throws Exception {
+        RoomFixture fx = createRoom();
+        long secA = addSection(fx.roomId(), fx.crBearer(), "SEC - A");
+        String spacedCode = "CSE 9209";
+        long subjectId = createExactSubject(fx.roomId(), fx.crBearer(), spacedCode, "Software Quality");
+        String base = "/api/v1/classrooms/" + fx.roomId() + "/assistant";
+
+        // 0. Student cannot add any item (polite denial, 0 side effects)
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Post notice: Hack: Unauthorized","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("ANSWER"))
+                .andExpect(jsonPath("$.message").value(containsString("Only classroom teachers or CRs")));
+        assertThat(noticeRepository.count()).isZero();
+
+        // 1. CR adds a pinned notice -> preview (0 DB rows) -> confirm -> undo -> redo
+        String noticePrev = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Post pinned notice for Section 1: Lab Room Change: Lab starts at 10:00 AM in B-306","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.commandType").value("CLASSROOM_CREATE_NOTICE"))
+                .andExpect(jsonPath("$.action.after.title").value("Lab Room Change"))
+                .andExpect(jsonPath("$.action.after.sections").value("SEC - A"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(noticeRepository.count()).isZero();
+        long noticeActId = json.readTree(noticePrev).get("action").get("actionId").asLong();
+        String noticeHash = json.readTree(noticePrev).get("action").get("previewHash").asText();
+
+        mvc.perform(post(base + "/actions/" + noticeActId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"previewHash\":\"" + noticeHash + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(noticeRepository.count()).isEqualTo(1);
+
+        mvc.perform(post(base + "/actions/" + noticeActId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"));
+        assertThat(noticeRepository.count()).isZero();
+
+        mvc.perform(post(base + "/actions/" + noticeActId + "/redo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(noticeRepository.count()).isEqualTo(1);
+
+        // 1b. CR updates notice -> preview Before/After -> confirm -> undo -> redo
+        String updNoticePrev = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Update notice 'Lab Room Change': Lab moved to Room B-308","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.commandType").value("CLASSROOM_UPDATE_NOTICE"))
+                .andExpect(jsonPath("$.action.after.body").value("Lab moved to Room B-308"))
+                .andReturn().getResponse().getContentAsString();
+        long updNoticeActId = json.readTree(updNoticePrev).get("action").get("actionId").asLong();
+        String updNoticeHash = json.readTree(updNoticePrev).get("action").get("previewHash").asText();
+        mvc.perform(post(base + "/actions/" + updNoticeActId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"previewHash\":\"" + updNoticeHash + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(noticeRepository.findByClassroomIdOrderByPinnedDescIdDesc(fx.roomId()).get(0).getBody())
+                .isEqualTo("Lab moved to Room B-308");
+        mvc.perform(post(base + "/actions/" + updNoticeActId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"));
+        assertThat(noticeRepository.findByClassroomIdOrderByPinnedDescIdDesc(fx.roomId()).get(0).getBody())
+                .contains("10:00");
+        mvc.perform(post(base + "/actions/" + updNoticeActId + "/redo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(noticeRepository.findByClassroomIdOrderByPinnedDescIdDesc(fx.roomId()).get(0).getBody())
+                .isEqualTo("Lab moved to Room B-308");
+
+        // 2. Teacher adds an assignment -> confirm (published) -> undo -> redo
+        String asgPrev = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Add assignment: Socket Lab 4 due Friday at 5pm link https://asg.example/4 for Section A","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.commandType").value("CLASSROOM_CREATE_ASSIGNMENT"))
+                .andExpect(jsonPath("$.action.after.title").value("Socket Lab 4"))
+                .andExpect(jsonPath("$.action.after.status").value("PUBLISHED"))
+                .andReturn().getResponse().getContentAsString();
+        long asgActId = json.readTree(asgPrev).get("action").get("actionId").asLong();
+        String asgHash = json.readTree(asgPrev).get("action").get("previewHash").asText();
+
+        mvc.perform(post(base + "/actions/" + asgActId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"previewHash\":\"" + asgHash + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(assignmentRepository.count()).isEqualTo(1);
+
+        // 3. CR adds a form -> confirm -> undo
+        String formPrev = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Add form: Viva Slot Form url https://forms.example/viva deadline Friday at 5pm","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.commandType").value("CLASSROOM_CREATE_FORM"))
+                .andReturn().getResponse().getContentAsString();
+        long formActId = json.readTree(formPrev).get("action").get("actionId").asLong();
+        String formHash = json.readTree(formPrev).get("action").get("previewHash").asText();
+        mvc.perform(post(base + "/actions/" + formActId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"previewHash\":\"" + formHash + "\"}"))
+                .andExpect(status().isOk());
+        assertThat(formRepository.count()).isEqualTo(1);
+        mvc.perform(post(base + "/actions/" + formActId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk());
+        assertThat(formRepository.count()).isZero();
+
+        // 4. Teacher creates anonymous poll -> confirm -> undo (archived) -> redo
+        String pollPrev = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Create anonymous poll: Preferred quiz day? options: Sunday, Tuesday","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.commandType").value("CLASSROOM_CREATE_POLL"))
+                .andExpect(jsonPath("$.action.after.identity").value("ANONYMOUS"))
+                .andReturn().getResponse().getContentAsString();
+        long pollActId = json.readTree(pollPrev).get("action").get("actionId").asLong();
+        String pollHash = json.readTree(pollPrev).get("action").get("previewHash").asText();
+        mvc.perform(post(base + "/actions/" + pollActId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"previewHash\":\"" + pollHash + "\"}"))
+                .andExpect(status().isOk());
+        assertThat(pollRepository.count()).isEqualTo(1);
+        mvc.perform(post(base + "/actions/" + pollActId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"));
+
+        // 5. Teacher cannot add routine slot; CR can add routine slot with spaced code ("CSE 9209") & "Section 1"
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Add class CSE9209 in Section 1 on Thursday 14:00-15:00 room B-306","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("ANSWER"))
+                .andExpect(jsonPath("$.message").value(containsString("Only a classroom CR")));
+
+        String slotPrev = mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Add class CSE9209 in Section 1 on Thursday 14:00-15:00 room B-306 with Sadia ma'am","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.commandType").value("CLASSROOM_ADD_ROUTINE_SLOT"))
+                .andExpect(jsonPath("$.action.after.section").value("SEC - A"))
+                .andExpect(jsonPath("$.action.after.teacher").value("Sadia Rahman"))
+                .andReturn().getResponse().getContentAsString();
+        long slotActId = json.readTree(slotPrev).get("action").get("actionId").asLong();
+        String slotHash = json.readTree(slotPrev).get("action").get("previewHash").asText();
+
+        mvc.perform(post(base + "/actions/" + slotActId + "/confirm")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"previewHash\":\"" + slotHash + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(slotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(fx.roomId())).hasSize(1);
+
+        // Spaced subject code ("CSE 9209") matches when cancelling via "CSE9209"
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Cancel CSE9209 on Thursday in Section 1","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.after.status").value("CANCELLED_ON_DATE"));
+
+        // Undo routine addition removes slot via E10; redo restores it
+        mvc.perform(post(base + "/actions/" + slotActId + "/undo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDONE"));
+        assertThat(slotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(fx.roomId())).isEmpty();
+
+        mvc.perform(post(base + "/actions/" + slotActId + "/redo")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPLIED"));
+        assertThat(slotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(fx.roomId())).hasSize(1);
+
+        // 6. Multi-assignment deadline update narrows accurately by title hint
+        createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Database Schema Design", "https://asg.example/db");
+        mvc.perform(post(base + "/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.sadiaBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Extend Database Schema assignment deadline to Friday at 6pm","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("CONFIRM"))
+                .andExpect(jsonPath("$.action.after[0].title").value("Database Schema Design"))
+                .andExpect(jsonPath("$.action.after[0].deadline").value(containsString("2026-12-11 18:00")));
+
+        // Sanity check unused variable
+        assertThat(secA).isPositive();
+        assertThat(subjectId).isPositive();
+    }
+
     // ---- Fixtures ----
 
     private record RoomFixture(
@@ -751,11 +985,15 @@ class ClassroomAssistantControllerIT {
     }
 
     private long createSubject(long roomId, String crBearer, String code, String title) throws Exception {
+        return createExactSubject(roomId, crBearer, code + shortId(), title);
+    }
+
+    private long createExactSubject(long roomId, String crBearer, String code, String title) throws Exception {
         String res = mvc.perform(post("/api/v1/classrooms/" + roomId + "/routine/subjects")
                         .header(HttpHeaders.AUTHORIZATION, crBearer)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code":"%s","title":"%s","teacherIds":[]}""".formatted(code + shortId(), title)))
+                                {"code":"%s","title":"%s","teacherIds":[]}""".formatted(code, title)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return json.readTree(res).get("id").asLong();
