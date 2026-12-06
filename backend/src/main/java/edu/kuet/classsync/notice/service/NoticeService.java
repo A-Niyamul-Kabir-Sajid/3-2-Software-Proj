@@ -4,6 +4,7 @@ import edu.kuet.classsync.auth.CurrentUserProvider;
 import edu.kuet.classsync.common.dto.PageResponse;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.notice.dto.NoticeRequest;
 import edu.kuet.classsync.notice.dto.NoticeResponse;
 import edu.kuet.classsync.notice.entity.Notice;
@@ -32,10 +33,15 @@ public class NoticeService {
 
     private final NoticeRepository noticeRepository;
     private final CurrentUserProvider currentUser;
+    private final BusinessMetrics businessMetrics;
 
-    public NoticeService(NoticeRepository noticeRepository, CurrentUserProvider currentUser) {
+    public NoticeService(
+            NoticeRepository noticeRepository,
+            CurrentUserProvider currentUser,
+            BusinessMetrics businessMetrics) {
         this.noticeRepository = noticeRepository;
         this.currentUser = currentUser;
+        this.businessMetrics = businessMetrics;
     }
 
     @Transactional(readOnly = true)
@@ -60,6 +66,7 @@ public class NoticeService {
                 normalizeBody(request.body()),
                 request.pinned(),
                 author));
+        businessMetrics.noticeCreated();
         return NoticeMapper.toResponse(saved);
     }
 

@@ -11,6 +11,7 @@ import edu.kuet.classsync.classroom.ClassroomMemberLeftEvent;
 import edu.kuet.classsync.classroom.ClassroomMemberRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.user.entity.User;
 import edu.kuet.classsync.user.repository.UserRepository;
 import java.security.Principal;
@@ -42,6 +43,7 @@ public class ClassChatRoom implements ChatMediator {
     private final UserRepository userRepository;
     private final ClassroomMemberRepository memberRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final BusinessMetrics businessMetrics;
 
     private final Map<Long, Map<Long, Presence>> roomPresence = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Long>> sessionSubRooms = new ConcurrentHashMap<>();
@@ -51,11 +53,13 @@ public class ClassChatRoom implements ChatMediator {
             ChatMessageRepository repository,
             UserRepository userRepository,
             ClassroomMemberRepository memberRepository,
-            SimpMessagingTemplate messagingTemplate) {
+            SimpMessagingTemplate messagingTemplate,
+            BusinessMetrics businessMetrics) {
         this.repository = repository;
         this.userRepository = userRepository;
         this.memberRepository = memberRepository;
         this.messagingTemplate = messagingTemplate;
+        this.businessMetrics = businessMetrics;
     }
 
     @Override
@@ -85,6 +89,7 @@ public class ClassChatRoom implements ChatMediator {
         }
 
         ChatMessage saved = repository.saveAndFlush(new ChatMessage(room, sender, trimmed, normalizedClientId));
+        businessMetrics.chatMessageSent();
         ChatMessageResponse response = ChatMapper.toResponse(saved);
         messagingTemplate.convertAndSend("/topic/classrooms/" + roomId + "/chat", response);
         return response;
@@ -134,6 +139,7 @@ public class ClassChatRoom implements ChatMediator {
             throw new BadRequestException("Chat message must not exceed 2000 characters");
         }
         ChatMessage saved = repository.save(new ChatMessage(sender, trimmed));
+        businessMetrics.chatMessageSent();
         ChatMessageResponse response = ChatMapper.toResponse(saved);
         messagingTemplate.convertAndSend("/topic/class", response);
     }

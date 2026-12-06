@@ -18,6 +18,7 @@ import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.subject.entity.Subject;
 import edu.kuet.classsync.subject.repository.SubjectRepository;
 import edu.kuet.classsync.upload.entity.Attachment;
@@ -53,6 +54,7 @@ public class AssignmentService {
     private final AttachmentRepository attachmentRepository;
     private final CurrentUserProvider currentUser;
     private final AssignmentSortRegistry sortRegistry;
+    private final BusinessMetrics businessMetrics;
 
     public AssignmentService(AssignmentRepository assignmentRepository,
                              SubmissionRepository submissionRepository,
@@ -60,7 +62,8 @@ public class AssignmentService {
                              SubjectRepository subjectRepository,
                              AttachmentRepository attachmentRepository,
                              CurrentUserProvider currentUser,
-                             AssignmentSortRegistry sortRegistry) {
+                             AssignmentSortRegistry sortRegistry,
+                             BusinessMetrics businessMetrics) {
         this.assignmentRepository = assignmentRepository;
         this.submissionRepository = submissionRepository;
         this.commentRepository = commentRepository;
@@ -68,6 +71,7 @@ public class AssignmentService {
         this.attachmentRepository = attachmentRepository;
         this.currentUser = currentUser;
         this.sortRegistry = sortRegistry;
+        this.businessMetrics = businessMetrics;
     }
 
     @Transactional(readOnly = true)
@@ -195,6 +199,7 @@ public class AssignmentService {
             throw new ConflictException("Assignment already completed");
         }
         Submission saved = submissionRepository.save(new Submission(assignment, student, Instant.now()));
+        businessMetrics.assignmentCompleted();
         return AssignmentMapper.toSubmissionResponse(saved);
     }
 

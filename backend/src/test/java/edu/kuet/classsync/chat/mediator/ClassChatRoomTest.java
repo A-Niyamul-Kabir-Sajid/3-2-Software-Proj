@@ -19,6 +19,7 @@ import edu.kuet.classsync.classroom.ClassroomMember;
 import edu.kuet.classsync.classroom.ClassroomMemberRepository;
 import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.user.entity.Role;
 import edu.kuet.classsync.user.entity.RoleName;
 import edu.kuet.classsync.user.entity.User;
@@ -38,6 +39,7 @@ class ClassChatRoomTest {
     @Mock UserRepository userRepository;
     @Mock ClassroomMemberRepository memberRepository;
     @Mock SimpMessagingTemplate messagingTemplate;
+    @Mock BusinessMetrics businessMetrics;
 
     ClassChatRoom chatRoom;
     Classroom room1;
@@ -46,7 +48,7 @@ class ClassChatRoomTest {
 
     @BeforeEach
     void setUp() {
-        chatRoom = new ClassChatRoom(repository, userRepository, memberRepository, messagingTemplate);
+        chatRoom = new ClassChatRoom(repository, userRepository, memberRepository, messagingTemplate, businessMetrics);
         room1 = mock(Classroom.class);
         org.mockito.Mockito.lenient().when(room1.getId()).thenReturn(1L);
 
@@ -84,6 +86,7 @@ class ClassChatRoomTest {
         ChatMessageResponse duplicate = chatRoom.sendToClassroom(1L, ana, "Hello section B!", "cid-1");
         assertThat(duplicate.id()).isEqualTo(501L);
         verify(repository, times(1)).saveAndFlush(any());
+        verify(businessMetrics, times(1)).chatMessageSent();
     }
 
     @Test
@@ -96,6 +99,7 @@ class ClassChatRoomTest {
         assertThatThrownBy(() -> chatRoom.sendToClassroom(1L, ana, "   ", null))
                 .isInstanceOf(BadRequestException.class);
         verify(repository, never()).saveAndFlush(any());
+        verify(businessMetrics, never()).chatMessageSent();
     }
 
     @Test
@@ -123,5 +127,6 @@ class ClassChatRoomTest {
         });
         chatRoom.send(ana, "Legacy hi");
         verify(messagingTemplate).convertAndSend(eq("/topic/class"), any(ChatMessageResponse.class));
+        verify(businessMetrics, times(1)).chatMessageSent();
     }
 }

@@ -19,6 +19,7 @@ import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.common.metrics.BusinessMetrics;
 import edu.kuet.classsync.form.dto.FormSubmissionResponse;
 import edu.kuet.classsync.form.entity.ClassForm;
 import edu.kuet.classsync.form.entity.FormResponse;
@@ -70,6 +71,7 @@ public class ClassroomCourseworkService {
     private final CommentRepository commentRepository;
     private final ClassroomDiscussionService discussionService;
     private final ClassroomNotificationService notificationService;
+    private final BusinessMetrics businessMetrics;
 
     public ClassroomCourseworkService(
             ClassroomService classrooms,
@@ -86,7 +88,8 @@ public class ClassroomCourseworkService {
             ClassroomPollService pollService,
             CommentRepository commentRepository,
             ClassroomDiscussionService discussionService,
-            ClassroomNotificationService notificationService) {
+            ClassroomNotificationService notificationService,
+            BusinessMetrics businessMetrics) {
         this.classrooms = classrooms;
         this.ownership = ownership;
         this.tagSupport = tagSupport;
@@ -102,6 +105,7 @@ public class ClassroomCourseworkService {
         this.commentRepository = commentRepository;
         this.discussionService = discussionService;
         this.notificationService = notificationService;
+        this.businessMetrics = businessMetrics;
     }
 
     @Transactional(readOnly = true)
@@ -263,6 +267,7 @@ public class ClassroomCourseworkService {
         notice.replaceSections(tagSupport.resolveSections(roomId, request.sectionIds()));
         notice.replaceSubjects(tagSupport.resolveSubjects(request.subjectIds()));
         Notice saved = noticeRepository.saveAndFlush(notice);
+        businessMetrics.noticeCreated();
         notificationService.publishIfAbsent(
                 actor.getRoom(),
                 null,
@@ -586,6 +591,7 @@ public class ClassroomCourseworkService {
             throw new ConflictException("Assignment already marked complete");
         }
         Submission saved = submissionRepository.save(new Submission(a, learner.getUser(), Instant.now()));
+        businessMetrics.assignmentCompleted();
         return AssignmentMapper.toSubmissionResponse(saved);
     }
 
