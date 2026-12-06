@@ -40,6 +40,7 @@ public class ClassroomDriveService {
     private final TokenEncryptor encryptor;
     private final ClassroomDriveStateWriter stateWriter;
     private final String clientId;
+    private final String clientSecret;
     private final String redirectUri;
     private final String authUrl;
     private final String scope;
@@ -52,6 +53,7 @@ public class ClassroomDriveService {
             TokenEncryptor encryptor,
             ClassroomDriveStateWriter stateWriter,
             @Value("${app.google-drive.client-id:}") String clientId,
+            @Value("${app.google-drive.client-secret:}") String clientSecret,
             @Value("${app.google-drive.redirect-uri:http://localhost:3000/drive-callback.html}") String redirectUri,
             @Value("${app.google-drive.auth-url:https://accounts.google.com/o/oauth2/v2/auth}") String authUrl,
             @Value("${app.google-drive.scope:https://www.googleapis.com/auth/drive.file}") String scope) {
@@ -62,6 +64,7 @@ public class ClassroomDriveService {
         this.encryptor = encryptor;
         this.stateWriter = stateWriter;
         this.clientId = clientId == null ? "" : clientId.trim();
+        this.clientSecret = clientSecret == null ? "" : clientSecret.trim();
         this.redirectUri = redirectUri == null ? "" : redirectUri.trim();
         this.authUrl = authUrl == null ? "https://accounts.google.com/o/oauth2/v2/auth" : authUrl.trim();
         this.scope = scope == null || scope.isBlank() ? "https://www.googleapis.com/auth/drive.file" : scope.trim();
@@ -69,7 +72,9 @@ public class ClassroomDriveService {
 
     @Transactional(readOnly = true)
     public DriveStorageStatusResponse getStatus(Long roomId) {
-        classrooms.requireMember(roomId);
+        if (classrooms.requireMember(roomId).getRole() == RoleName.STUDENT) {
+            throw new ForbiddenOperationException("Drive settings are available to classroom staff only");
+        }
         ClassroomDriveConnection conn = connectionRepository.findByClassroomId(roomId).orElse(null);
         return toStatusResponse(roomId, conn);
     }
@@ -77,9 +82,10 @@ public class ClassroomDriveService {
     @Transactional
     public AuthorizeResponse startAuthorization(Long roomId, DriveOAuthMode requestedMode) {
         ClassroomMember cr = classrooms.requireCrMember(roomId);
-        if (clientId.isBlank()) {
+        if (!isOAuthConfigured()) {
             throw new BadRequestException(
-                    "Google Drive OAuth is not configured on the server (set GOOGLE_DRIVE_CLIENT_ID).");
+                    "Google Drive OAuth is not configured on the server. Set real GOOGLE_DRIVE_CLIENT_ID, "
+                            + "GOOGLE_DRIVE_CLIENT_SECRET, GOOGLE_DRIVE_REDIRECT_URI, and DRIVE_TOKEN_ENCRYPTION_KEY.");
         }
         DriveOAuthMode mode = requestedMode == null ? DriveOAuthMode.CONNECT : requestedMode;
         String token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
@@ -114,10 +120,21 @@ public class ClassroomDriveService {
         }
 
         OAuthTokenResult tokens = driveClient.exchangeAuthorizationCode(code.trim(), redirectUri);
-        String encryptedRefresh = encryptor.encrypt(tokens.refreshToken());
+        ClassroomDriveConnection conn = connectionRepository.findByClassroomId(roomId).orElse(null);
+        String encryptedRefresh;
+        if (tokens.refreshToken() != null && !tokens.refreshToken().isBlank()) {
+            encryptedRefresh = encryptor.encrypt(tokens.refreshToken());
+        } else if (conn != null
+                && oauthState.getMode() == DriveOAuthMode.RECONNECT
+                && conn.getEncryptedRefreshToken() != null
+                && !conn.getEncryptedRefreshToken().isBlank()) {
+            encryptedRefresh = conn.getEncryptedRefreshToken();
+        } else {
+            throw new BadRequestException(
+                    "Google OAuth did not issue a refresh token; please retry consent and approve offline access.");
+        }
         String effectiveScope = tokens.scope() != null && !tokens.scope().isBlank() ? tokens.scope() : scope;
 
-        ClassroomDriveConnection conn = connectionRepository.findByClassroomId(roomId).orElse(null);
         if (conn == null) {
             conn = new ClassroomDriveConnection(
                     cr.getRoom(),
@@ -259,12 +276,20 @@ public class ClassroomDriveService {
         }
     }
 
+    private boolean isOAuthConfigured() {
+        return !clientId.isBlank()
+                && !clientSecret.isBlank()
+                && !clientId.toLowerCase().startsWith("replace-with-")
+                && !clientSecret.toLowerCase().startsWith("replace-with-");
+    }
+
     private DriveStorageStatusResponse toStatusResponse(Long roomId, ClassroomDriveConnection conn) {
-        boolean configured = !clientId.isBlank();
+        boolean configured = isOAuthConfigured();
         if (conn == null) {
             return new DriveStorageStatusResponse(
                     roomId,
                     configured,
+                    redirectUri,
                     DriveConnectionStatus.DISCONNECTED,
                     null,
                     null,
@@ -279,6 +304,7 @@ public class ClassroomDriveService {
         return new DriveStorageStatusResponse(
                 roomId,
                 configured,
+                redirectUri,
                 effectiveStatus(roomId, conn),
                 conn.getOwnerUser() == null ? null : conn.getOwnerUser().getId(),
                 conn.getOwnerUser() == null ? null : conn.getOwnerUser().getName(),

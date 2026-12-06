@@ -77,6 +77,9 @@ public class KeywordRetriever implements Retriever {
         Map<String, Integer> frequencies = new HashMap<>();
         tokens(document.title()).forEach(token -> frequencies.merge(token, 2, Integer::sum));
         tokens(document.text()).forEach(token -> frequencies.merge(token, 1, Integer::sum));
+        if (document.sourceType() != null) {
+            tokens(document.sourceType().name()).forEach(token -> frequencies.merge(token, 1, Integer::sum));
+        }
         return frequencies;
     }
 
@@ -85,11 +88,30 @@ public class KeywordRetriever implements Retriever {
             return List.of();
         }
         List<String> tokens = new ArrayList<>();
-        for (String token : TOKEN_SPLITTER.split(text.toLowerCase(Locale.ROOT))) {
-            if (!token.isBlank() && !STOP_WORDS.contains(token)) {
-                tokens.add(token);
+        for (String raw : TOKEN_SPLITTER.split(text.toLowerCase(Locale.ROOT))) {
+            if (!raw.isBlank() && !STOP_WORDS.contains(raw)) {
+                tokens.add(normalizeToken(raw));
             }
         }
         return tokens;
+    }
+
+    private static String normalizeToken(String token) {
+        if (token.length() <= 3) {
+            return token;
+        }
+        if (token.endsWith("ies") && token.length() > 4) {
+            return token.substring(0, token.length() - 3) + "y";
+        }
+        if (token.endsWith("zes") && token.length() > 4) {
+            return token.substring(0, token.length() - 2);
+        }
+        if ((token.endsWith("ses") || token.endsWith("ches") || token.endsWith("shes")) && token.length() > 4) {
+            return token.substring(0, token.length() - 2);
+        }
+        if (token.endsWith("s") && !token.endsWith("ss")) {
+            return token.substring(0, token.length() - 1);
+        }
+        return token;
     }
 }

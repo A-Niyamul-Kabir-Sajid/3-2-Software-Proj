@@ -112,6 +112,58 @@ class ClassroomAssistantControllerIT {
                 .andExpect(jsonPath("$.message").value(containsString("SEC - B - WEDNESDAY, 2026-12-09")))
                 .andExpect(jsonPath("$.message").value(containsString("09:00-10:00")))
                 .andExpect(jsonPath("$.message").value(not(containsString("11:00"))));
+
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"What is section B's Thursday schedule?","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("SEC - B - THURSDAY, 2026-12-10")))
+                .andExpect(jsonPath("$.message").value(containsString("11:00-12:00")));
+
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Show section B routine","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("### SEC - B Routine")))
+                .andExpect(jsonPath("$.message").value(containsString("09:00-10:00")))
+                .andExpect(jsonPath("$.message").value(containsString("11:00-12:00")));
+
+        // General routine query without section/day still returns formatted weekly schedule
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/sections/" + b + "/select")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer()))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.crBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"What is our weekly routine?","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("### SEC - B Routine")))
+                .andExpect(jsonPath("$.message").value(containsString("09:00-10:00")));
+
+        // Category queries (plural assignments / forms) retrieve and format actual answers
+        createPublishedAssignment(fx.roomId(), fx.sadiaBearer(), "Network Socket Lab", "https://asg.example/net");
+        createForm(fx.roomId(), fx.sadiaBearer(), "Lab Group Registration", "https://forms.example/net");
+
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"What assignments do we have?","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("**Network Socket Lab**")));
+
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"What forms are open?","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("Lab Group Registration")));
     }
 
     @Test

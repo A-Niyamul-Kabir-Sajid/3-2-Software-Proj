@@ -114,7 +114,7 @@
         <div class="assistant-diff-grid"><section><small>Before</small>${assistantPreview(action.before)}</section>
         <section><small>After</small>${assistantPreview(action.after)}</section></div>${controls}</div>`;
     }
-    return `<div class="msg ai"><small>Assistant</small><div>${esc(item.text)}</div>
+    return `<div class="msg ai"><small>Assistant</small><div class="answer-text">${formatAssistantAnswer(item.text)}</div>
       ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
   };
   const clarifiedPrompt = (context, answer) => {
@@ -270,7 +270,7 @@
   function renderPollBlock(poll, room) {
     const isStaff = ['CR', 'TEACHER'].includes(room.role);
     const isAuthor = String(poll.author.id) === String(Api.user()?.id);
-    const canManage = isAuthor || (room.role === 'CR' && poll.author.id !== undefined);
+    const canManage = isAuthor;
     const modeLabel = `${poll.identityMode === 'ANONYMOUS' ? 'Anonymous voting' : 'Named voting'} · ${poll.resultVisibility === 'AFTER_VOTE' ? 'Totals visible after vote' : 'Totals visible only after poll closes'}`;
     return `<article class="card" style="margin-top:10px">
       <div class="row-wrap" style="justify-content:space-between">
@@ -301,132 +301,250 @@
     </article>`;
   }
 
-  function renderWorkspaceE12(workspace) {
+  function renderNotionTagPicker(name, label, options, emptyHint) {
+    const checkboxes = options.map(([id, text], idx) =>
+      `<input type="checkbox" name="${name}" value="${id}" data-label="${esc(text)}" data-color="c${idx % 6}" hidden>`
+    ).join('');
+    const optionRows = options.map(([id, text, detail], idx) => {
+      const searchVal = `${text} ${detail || ''}`.toLowerCase();
+      return `<button type="button" class="notion-ms-opt" data-ms-val="${id}" data-ms-search="${esc(searchVal)}" role="option" aria-selected="false">
+        <span class="notion-ms-left"><span class="notion-grip" aria-hidden="true">⋮⋮</span><span class="notion-pill c${idx % 6}">${esc(text)}</span>${detail ? `<span class="notion-ms-detail">${esc(detail)}</span>` : ''}</span>
+        <span class="notion-ms-check" aria-hidden="true"></span>
+      </button>`;
+    }).join('');
+    return `<div class="notion-ms" data-ms-name="${name}">
+      <span class="notion-ms-label">${esc(label)}</span>
+      ${checkboxes}
+      <div class="notion-ms-control">
+        <span class="notion-ms-pills"></span>
+        <input type="text" class="notion-ms-input" placeholder="${esc(emptyHint || 'Select options…')}" autocomplete="off" aria-label="Filter ${esc(label)}">
+      </div>
+      <div class="notion-ms-menu" hidden role="listbox" aria-multiselectable="true">
+        <div class="notion-ms-hint">${name === 'sectionIds' ? 'Select one or more sections (empty = All sections)' : 'Select one or more options'}</div>
+        ${optionRows || '<div class="notion-ms-hint">No options available yet</div>'}
+        <div class="notion-ms-hint notion-ms-nomatch" hidden>No matching options</div>
+      </div>
+    </div>`;
+  }
+
+  function renderFeedFilterBar(workspace) {
+    const { sections } = workspace;
+    const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
+    const secFilterOpts = `<option value="">All sections</option>` + (sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSectionId || '') ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    const subjFilterOpts = `<option value="">All subjects</option><option value="__NONE__" ${workspace.feedNoSubject ? 'selected' : ''}>No subject</option>` + (meta.subjects || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSubjectId || '') ? 'selected' : ''}>${esc(s.code)} — ${esc(s.title)}</option>`).join('');
+    return `<form id="roomFeedFilterForm" class="row-wrap" style="margin-top:8px;align-items:end">
+      <label>Section <select id="roomFeedSection">${secFilterOpts}</select></label>
+      <label>Subject <select id="roomFeedSubject">${subjFilterOpts}</select></label>
+      <input id="roomFeedQuery" placeholder="Filter items…" value="${esc(workspace.feedQuery || '')}">
+      <button class="btn sm" type="submit">Filter</button>
+    </form>`;
+  }
+
+  function renderFeedItemCard(item, room, workspace) {
+    if (item.type === 'POLL' && item.poll) return renderPollBlock(item.poll, room);
+    const safeLink = item.link ? safeUrl(item.link) : '';
+    const refsHtml = (item.references || []).map(r => r.accessible
+      ? `<span class="tag on">${esc(r.targetType)}: ${esc(r.targetTitle)}</span>`
+      : `<span class="tag">${esc(r.targetType)}: ${esc(r.unavailableReason || 'Archived or unavailable')}</span>`).join(' ');
+    return `<article class="card" style="margin-top:10px">
+      <div class="row-wrap" style="justify-content:space-between">
+        <h3>[${esc(item.type)}] ${esc(item.title)}</h3>
+        <span class="tag">${esc(item.status)}</span>
+      </div>
+      <p class="sub">${esc(item.tagDisplay)} · by ${esc(item.author.name)}</p>
+      ${item.summary ? `<p style="margin-top:6px">${esc(item.summary)}</p>` : ''}
+      <div class="row-wrap" style="margin-top:6px">
+        ${safeLink ? `<a class="btn sm ghost" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open link</a>` : ''}
+        ${item.attachment ? `<button class="btn sm ghost" type="button" data-dl-url="${esc(item.attachment.url)}" data-dl-name="${esc(item.attachment.name)}">📎 ${esc(item.attachment.name)}</button>` : ''}
+        ${refsHtml}
+      </div>
+      <div class="card-actions">
+        ${room.role === 'STUDENT' && item.type === 'ASSIGNMENT' && item.status === 'PUBLISHED'
+          ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-asg-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
+        ${room.role === 'STUDENT' && item.type === 'FORM'
+          ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-form-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
+        ${item.type === 'ASSIGNMENT'
+          ? `<button class="btn sm ghost" type="button" data-room-toggle-disc="${item.id}">${String(workspace.openDiscussionId) === String(item.id) ? 'Hide discussion' : `Discussion (${item.visibleCommentCount || 0})`}</button>` : ''}
+      </div>
+      ${item.type === 'ASSIGNMENT' && String(workspace.openDiscussionId) === String(item.id)
+        ? renderRoomDiscussion(workspace, item.id) : ''}
+    </article>`;
+  }
+
+  function renderWorkspaceNoticesTab(workspace) {
+    const { room, sections, selectedSection } = workspace;
+    const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const meId = String(Api.user()?.id || '');
+    const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
+    const options = sections.map(s => `<option value="${s.id}" ${s.id === selectedSection ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    const tagSecChecks = renderNotionTagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]), 'All sections (search or select…)');
+    const tagSubjChecks = renderNotionTagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code, s.title]), 'Select subjects…');
+    return `<div class="grid" style="margin-top:12px">
+      <div class="card">
+        <h2>Classroom notices</h2>
+        <form id="searchRoomNotices" class="row"><input aria-label="Search notices" name="q" placeholder="Search notices…" value="${esc(workspace.query || '')}"><button class="btn sm ghost" type="submit">Search</button></form>
+        <div class="stack" style="margin-top:12px">
+          ${(workspace.notices || []).map(n => {
+            const ownNotice = n.author && String(n.author.id) === meId;
+            return `<article style="padding:10px 0;border-bottom:1px solid var(--line)">
+              <div class="row-wrap" style="justify-content:space-between;align-items:center">
+                <h3 style="margin:0">${esc(n.title)}</h3>
+                ${n.pinned ? '<span class="tag on" style="margin:0">Pinned</span>' : ''}
+              </div>
+              ${n.tagDisplay || n.author ? `<p class="sub" style="margin:4px 0">${n.tagDisplay ? esc(n.tagDisplay) + ' · ' : ''}${n.author ? 'by ' + esc(n.author.name) : ''}</p>` : ''}
+              <p>${esc(n.body)}</p>
+              ${ownNotice ? `<div class="row-wrap" style="margin-top:6px">
+                <button class="btn xs ghost" type="button" data-room-arch-notice="${n.id}">Archive</button>
+                <button class="btn xs danger" type="button" data-room-del-notice="${n.id}">Delete</button>
+              </div>` : ''}
+            </article>`;
+          }).join('') || '<p class="sub" style="margin:0">No notices found.</p>'}
+        </div>
+        ${isStaff ? `<form id="publishRoomNotice" class="stack" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+          <h3 style="margin:0">Post notice</h3>
+          <input name="title" placeholder="Notice title" aria-label="Notice title" required maxlength="150">
+          <textarea name="body" placeholder="Notice text" aria-label="Notice text" rows="2" maxlength="5000"></textarea>
+          ${tagSecChecks}
+          ${tagSubjChecks}
+          <label class="chk"><input type="checkbox" name="pinned"> Pin notice to top</label>
+          <button class="btn sm" type="submit">Publish notice</button>
+        </form>` : ''}
+      </div>
+      <div class="card stack">
+        <h2>Sections &amp; access</h2>
+        <form id="selectSection" class="stack">
+          <label>My section <select name="section" required style="margin-top:6px"><option value="">Choose a section</option>${options}</select></label>
+          <button class="btn sm" type="submit">Save section</button>
+        </form>
+        ${room.role === 'CR' || room.teacherCreator ? `<form id="addSection" class="row">
+          <input name="name" placeholder="New section name" aria-label="New section name" maxlength="100" required>
+          <button class="btn sm" type="submit">Add section</button>
+        </form>` : ''}
+        ${room.role === 'CR' ? `<div class="stack" style="padding-top:10px;border-top:1px solid var(--line)">
+          <h3 style="margin:0">Invitations</h3>
+          <p>Student key: <code>${esc(room.studentKey)}</code></p>
+          <div class="row-wrap">
+            <button class="btn sm ghost" type="button" id="rotateKey">Replace student key</button>
+            <button class="btn sm" type="button" id="issueInvite">Create teacher link (24 hours)</button>
+            <button class="btn sm danger" type="button" id="revokeInvite">Revoke teacher link</button>
+          </div>
+          ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}" style="margin-top:6px"></label>` : ''}
+        </div>` : ''}
+      </div>
+    </div>`;
+  }
+
+  function renderWorkspaceAssignmentsTab(workspace) {
     const { room, sections } = workspace;
     const isStaff = ['CR', 'TEACHER'].includes(room.role);
     const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
-    const feed = workspace.feed || [];
+    const assignments = (workspace.feed || []).filter(item => item.type === 'ASSIGNMENT');
+    const teaching = workspace.teaching;
+    const tagSecChecks = renderNotionTagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]), 'All sections (search or select…)');
+    const tagSubjChecks = renderNotionTagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code, s.title]), 'Select subjects…');
+
+    const myAssignmentsHtml = isStaff && teaching ? `<div class="card" style="margin-top:16px">
+      <h3>My assignments (${teaching.assignments.length})</h3>
+      ${teaching.assignments.map(a => `<div class="slot-item" style="margin-top:6px">
+        <b>${esc(a.title)}</b> (${esc(a.status)}) · ${a.completedCount} done<br>
+        <span class="sub">${esc(a.tagDisplay)}</span>
+        <div class="row-wrap" style="margin-top:4px">
+          ${a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-room-pub-asg="${a.id}">Publish</button>` : ''}
+          ${a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-room-close-asg="${a.id}">Close</button>` : ''}
+          ${a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-arch-asg="${a.id}">Archive</button>` : ''}
+          ${a.attachment && a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-detach-asg="${a.id}">Detach attachment</button>` : ''}
+          <button class="btn sm ghost" type="button" data-room-subs="${a.id}">Submissions</button>
+          <button class="btn sm danger" type="button" data-room-del-asg="${a.id}">Delete</button>
+        </div>
+      </div>`).join('') || '<p class="sub">None yet.</p>'}
+      ${workspace.detachNotice ? `<div class="card" style="margin-top:8px;padding:8px">
+        <p class="sub" style="margin:0">${esc(workspace.detachNotice.explanation)}</p>
+        <button class="btn sm ghost" type="button" style="margin-top:6px" data-room-reattach-asg="${workspace.detachNotice.assignmentId}" data-att-id="${workspace.detachNotice.attachmentId}">Undo detach</button>
+      </div>` : ''}
+    </div>` : '';
+
+    return `<section style="margin-top:12px">
+      <h2>Classroom assignments</h2>
+      ${renderFeedFilterBar(workspace)}
+      <div class="grid" style="margin-top:14px">
+        <div>
+          ${assignments.map(item => renderFeedItemCard(item, room, workspace)).join('') || '<p class="card sub">No assignments matching the filter.</p>'}
+          ${myAssignmentsHtml}
+        </div>
+        ${isStaff ? `<form class="card stack" id="roomAsgForm" style="align-self:start">
+          <h3 style="margin:0">Create tagged assignment</h3>
+          <input name="title" placeholder="Title" required maxlength="150">
+          <textarea name="description" placeholder="Instructions (optional)" rows="2"></textarea>
+          <input name="link" placeholder="External link (optional, https://…)">
+          <label>Due date <input name="dueAt" type="datetime-local" style="margin-top:4px"></label>
+          <label>Attachment (optional) <input name="file" type="file" style="margin-top:4px"></label>
+          ${tagSecChecks}
+          ${tagSubjChecks}
+          <label class="chk"><input type="checkbox" name="publishNow" checked> Publish immediately to students</label>
+          <button class="btn sm" type="submit">Create assignment</button>
+        </form>` : ''}
+      </div>
+    </section>`;
+  }
+
+  function renderWorkspaceFormsTab(workspace) {
+    const { room, sections } = workspace;
+    const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
+    const formsAndPolls = (workspace.feed || []).filter(item => item.type === 'FORM' || item.type === 'POLL');
     const polls = workspace.polls || [];
     const teaching = workspace.teaching;
-    const secFilterOpts = `<option value="">All sections</option>` + (sections || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSectionId || '') ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-    const subjFilterOpts = `<option value="">All subjects</option><option value="__NONE__" ${workspace.feedNoSubject ? 'selected' : ''}>No subject</option>` + (meta.subjects || []).map(s => `<option value="${s.id}" ${String(s.id) === String(workspace.feedSubjectId || '') ? 'selected' : ''}>${esc(s.code)} — ${esc(s.title)}</option>`).join('');
-    const tagPicker = (name, label, options) => `<div class="tag-picker">
-      <details><summary>${label}</summary><input type="search" placeholder="Find a tag" aria-label="Search ${label}">
-      <div class="tag-options">${name === 'sectionIds' ? '<label><input type="checkbox" data-all-sections checked> All sections</label>' : ''}${options.map(([id, text]) => `<label><input type="checkbox" name="${name}" value="${id}"> ${esc(text)}</label>`).join('')}</div></details>
-      <div class="selected-tags" aria-label="Selected ${label}"></div></div>`;
-    const tagSecChecks = tagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]));
-    const tagSubjChecks = tagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code]));
+    const tagSecChecks = renderNotionTagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]), 'All sections (search or select…)');
+    const tagSubjChecks = renderNotionTagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code, s.title]), 'Select subjects…');
 
-    const feedHtml = feed.map(item => {
-      if (item.type === 'POLL' && item.poll) return renderPollBlock(item.poll, room);
-      const safeLink = item.link ? safeUrl(item.link) : '';
-      const refsHtml = (item.references || []).map(r => r.accessible
-        ? `<span class="tag on">${esc(r.targetType)}: ${esc(r.targetTitle)}</span>`
-        : `<span class="tag">${esc(r.targetType)}: ${esc(r.unavailableReason || 'Archived or unavailable')}</span>`).join(' ');
-      return `<article class="card" style="margin-top:10px">
-        <div class="row-wrap" style="justify-content:space-between">
-          <h3>[${esc(item.type)}] ${esc(item.title)}</h3>
-          <span class="tag">${esc(item.status)}</span>
+    const myFormsHtml = isStaff && teaching ? `<div class="card" style="margin-top:16px">
+      <h3>My forms (${teaching.forms.length}) &amp; polls (${teaching.polls.length})</h3>
+      ${teaching.forms.map(f => `<div class="slot-item" style="margin-top:6px">
+        <b>${esc(f.title)}</b> (${f.submittedCount} submitted)
+        <div class="row-wrap" style="margin-top:4px">
+          ${!f.archived ? `<button class="btn sm ghost" type="button" data-room-arch-form="${f.id}">Archive</button>` : ''}
+          <button class="btn sm danger" type="button" data-room-del-form="${f.id}">Delete</button>
         </div>
-        <p class="sub">${esc(item.tagDisplay)} · by ${esc(item.author.name)}</p>
-        ${item.summary ? `<p style="margin-top:6px">${esc(item.summary)}</p>` : ''}
-        <div class="row-wrap" style="margin-top:6px">
-          ${safeLink ? `<a class="btn sm ghost" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open link</a>` : ''}
-          ${item.attachment ? `<button class="btn sm ghost" type="button" data-dl-url="${esc(item.attachment.url)}" data-dl-name="${esc(item.attachment.name)}">📎 ${esc(item.attachment.name)}</button>` : ''}
-          ${refsHtml}
+      </div>`).join('') || '<p class="sub">No forms yet.</p>'}
+      ${teaching.polls.map(p => `<div class="slot-item" style="margin-top:6px">
+        <b>${esc(p.question)}</b> (${esc(p.status)})
+        <div class="row-wrap" style="margin-top:4px">
+          ${p.status === 'OPEN' ? `<button class="btn sm ghost" type="button" data-room-close-poll="${p.id}">Close</button>` : ''}
+          ${p.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-arch-poll="${p.id}">Archive</button>` : ''}
         </div>
-        <div class="card-actions">
-          ${room.role === 'STUDENT' && item.type === 'ASSIGNMENT' && item.status === 'PUBLISHED'
-            ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-asg-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
-          ${room.role === 'STUDENT' && item.type === 'FORM'
-            ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-form-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
-          ${item.type === 'ASSIGNMENT'
-            ? `<button class="btn sm ghost" type="button" data-room-toggle-disc="${item.id}">${String(workspace.openDiscussionId) === String(item.id) ? 'Hide discussion' : `Discussion (${item.visibleCommentCount || 0})`}</button>` : ''}
-        </div>
-        ${item.type === 'ASSIGNMENT' && String(workspace.openDiscussionId) === String(item.id)
-          ? renderRoomDiscussion(workspace, item.id) : ''}
-      </article>`;
-    }).join('') || '<p class="sub">No shared feed items matching the filter.</p>';
+      </div>`).join('')}
+    </div>` : '';
 
-    const teachingHtml = isStaff && teaching ? `
-      <section style="margin-top:20px">
-        <h2>My teaching (${esc(room.role)})</h2>
-        <div class="grid" style="margin-top:8px">
-          <div class="card">
-            <h3>My assignments (${teaching.assignments.length})</h3>
-            ${teaching.assignments.map(a => `<div class="slot-item" style="margin-top:6px">
-              <b>${esc(a.title)}</b> (${esc(a.status)}) · ${a.completedCount} done<br>
-              <span class="sub">${esc(a.tagDisplay)}</span>
-              <div class="row-wrap" style="margin-top:4px">
-                ${a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-room-pub-asg="${a.id}">Publish</button>` : ''}
-                ${a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-room-close-asg="${a.id}">Close</button>` : ''}
-                ${a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-arch-asg="${a.id}">Archive</button>` : ''}
-                ${a.attachment && a.status !== 'ARCHIVED' ? `<button class="btn sm ghost" type="button" data-room-detach-asg="${a.id}">Detach attachment</button>` : ''}
-                <button class="btn sm ghost" type="button" data-room-subs="${a.id}">Submissions</button>
-              </div>
-            </div>`).join('') || '<p class="sub">None yet.</p>'}
-            ${workspace.detachNotice ? `<div class="card" style="margin-top:8px;padding:8px">
-              <p class="sub" style="margin:0">${esc(workspace.detachNotice.explanation)}</p>
-              <button class="btn sm ghost" type="button" style="margin-top:6px" data-room-reattach-asg="${workspace.detachNotice.assignmentId}" data-att-id="${workspace.detachNotice.attachmentId}">Undo detach</button>
-            </div>` : ''}
-          </div>
-          <div class="card">
-            <h3>My forms (${teaching.forms.length}) &amp; polls (${teaching.polls.length})</h3>
-            ${teaching.forms.map(f => `<div class="slot-item" style="margin-top:6px">
-              <b>${esc(f.title)}</b> (${f.submittedCount} submitted)
-              <div class="row-wrap" style="margin-top:4px">
-                ${!f.archived ? `<button class="btn sm ghost" type="button" data-room-arch-form="${f.id}">Archive</button>` : ''}
-              </div>
-            </div>`).join('')}
-            ${teaching.polls.map(p => `<div class="slot-item" style="margin-top:6px"><b>${esc(p.question)}</b> (${esc(p.status)})</div>`).join('')}
-          </div>
-        </div>
-      </section>` : '';
-
-    return `<section style="margin-top:24px">
-      <h2>Shared classroom feed</h2>
-      <form id="roomFeedFilterForm" class="row-wrap" style="margin-top:8px;align-items:end">
-        <label>Section <select id="roomFeedSection">${secFilterOpts}</select></label>
-        <label>Subject <select id="roomFeedSubject">${subjFilterOpts}</select></label>
-        <input id="roomFeedQuery" placeholder="Filter feed..." value="${esc(workspace.feedQuery || '')}">
-        <button class="btn sm" type="submit">Filter</button>
-      </form>
-      ${feedHtml}
-      ${isStaff ? `
-        <div class="grid" style="margin-top:16px">
-          <form class="card" id="roomAsgForm">
-            <h3>Create tagged assignment</h3>
-            <input name="title" placeholder="Title" required maxlength="150">
-            <textarea name="description" placeholder="Instructions (optional)" rows="2" style="margin-top:6px"></textarea>
-            <input name="link" placeholder="External link (optional)" style="margin-top:6px">
-            <input name="dueAt" type="datetime-local" style="margin-top:6px">
-            <input name="file" type="file" style="margin-top:6px">
-            <div class="row-wrap" style="margin-top:6px">${tagSecChecks || '<span class="sub">All sections</span>'}</div>
-            <div class="row-wrap" style="margin-top:6px">${tagSubjChecks || '<span class="sub">No subject</span>'}</div>
-            <button class="btn sm" style="margin-top:8px">Save draft assignment</button>
-          </form>
-          <form class="card" id="roomFormCreateForm">
-            <h3>Publish tagged form</h3>
-            <input name="title" placeholder="Form title" required maxlength="150">
-            <input name="url" placeholder="https://forms.gle/..." required style="margin-top:6px">
-            <textarea name="description" placeholder="Description" rows="2" style="margin-top:6px"></textarea>
-            <input name="deadline" type="datetime-local" style="margin-top:6px">
-            <div class="row-wrap" style="margin-top:6px">${tagSecChecks}</div>
-            <div class="row-wrap" style="margin-top:6px">${tagSubjChecks}</div>
-            <button class="btn sm" style="margin-top:8px">Publish form</button>
-          </form>
-          <form class="card" id="roomPollForm">
-            <h3>Create classroom poll</h3>
-            <input name="question" placeholder="Poll question" required maxlength="300">
-            <textarea name="optionsText" placeholder="Options (one per line, min 2)" rows="3" required style="margin-top:6px"></textarea>
-            <label style="margin-top:6px">Voter identity <select name="identityMode"><option value="ANONYMOUS">Anonymous</option><option value="NAMED">Named (visible to creator)</option></select></label>
-            <label style="margin-top:6px">Student totals <select name="resultVisibility"><option value="AFTER_VOTE">Visible after voting</option><option value="AFTER_CLOSE">Visible only after poll closes</option></select></label>
-            <div class="row-wrap" style="margin-top:6px">${tagSecChecks}</div>
-            <button class="btn sm" style="margin-top:8px">Publish poll</button>
-          </form>
-        </div>` : ''}
-      ${teachingHtml}
-      ${polls.length && !feed.some(i => i.type === 'POLL') ? `<h3>Polls</h3>${polls.map(p => renderPollBlock(p, room)).join('')}` : ''}
+    return `<section style="margin-top:12px">
+      <h2>Forms &amp; classroom polls</h2>
+      ${renderFeedFilterBar(workspace)}
+      <div style="margin-top:12px">
+        ${formsAndPolls.map(item => renderFeedItemCard(item, room, workspace)).join('') || '<p class="card sub">No forms or polls matching the filter.</p>'}
+        ${polls.length && !formsAndPolls.some(i => i.type === 'POLL') ? `<h3>Polls</h3>${polls.map(p => renderPollBlock(p, room)).join('')}` : ''}
+      </div>
+      ${isStaff ? `<div class="grid" style="margin-top:16px">
+        <form class="card stack" id="roomFormCreateForm">
+          <h3 style="margin:0">Publish tagged form</h3>
+          <input name="title" placeholder="Form title" required maxlength="150">
+          <input name="url" placeholder="https://forms.gle/..." required>
+          <textarea name="description" placeholder="Description (optional)" rows="2"></textarea>
+          <label>Deadline <input name="deadline" type="datetime-local" style="margin-top:4px"></label>
+          ${tagSecChecks}
+          ${tagSubjChecks}
+          <button class="btn sm" type="submit">Publish form</button>
+        </form>
+        <form class="card stack" id="roomPollForm">
+          <h3 style="margin:0">Create classroom poll</h3>
+          <input name="question" placeholder="Poll question" required maxlength="300">
+          <textarea name="optionsText" placeholder="Options (one per line, min 2)" rows="3" required></textarea>
+          <label>Voter identity <select name="identityMode" style="margin-top:4px"><option value="ANONYMOUS">Anonymous</option><option value="NAMED">Named (visible to creator)</option></select></label>
+          <label>Student totals <select name="resultVisibility" style="margin-top:4px"><option value="AFTER_VOTE">Visible after voting</option><option value="AFTER_CLOSE">Visible only after poll closes</option></select></label>
+          ${tagSecChecks}
+          ${tagSubjChecks}
+          <button class="btn sm" type="submit">Publish poll</button>
+        </form>
+      </div>` : ''}
+      ${myFormsHtml}
     </section>`;
   }
 
@@ -436,9 +554,27 @@
     const routine = workspace.routine;
     const meta = workspace.routineMeta || { sections: sections || [], subjects: [], teachers: [] };
     const activeSecId = workspace.routineSectionId || (routine && routine.sectionId) || selectedSection || (sections[0] && sections[0].id) || '';
-    const sectionTabs = sections.map(s => `<button type="button" class="btn sm ${String(s.id) === String(activeSecId) ? '' : 'ghost'}" aria-pressed="${String(s.id) === String(activeSecId)}" data-routine-section="${s.id}">${esc(s.name)}</button>`).join('');
-    const subjOptions = (meta.subjects || []).map(s => `<option value="${s.id}">${esc(s.code)} — ${esc(s.title)}</option>`).join('');
-    const teacherOptions = `<option value="">Unassigned</option>` + (meta.teachers || []).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+    const sectionTabs = (sections || []).map(s => {
+      const active = String(s.id) === String(activeSecId);
+      return `<button type="button" role="tab" id="routine-tab-${s.id}" aria-controls="routine-panel" aria-selected="${active}" class="routine-tab ${active ? 'on' : ''}" data-routine-section="${s.id}">${esc(s.name)}</button>`;
+    }).join('');
+
+    const editingSlot = workspace.editSlotId && routine
+      ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.editSlotId))
+      : null;
+    const excSlot = workspace.exceptionSlotId && routine
+      ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.exceptionSlotId))
+      : null;
+
+    const subjOptions = (meta.subjects || []).map(s =>
+      `<option value="${s.id}" ${editingSlot && editingSlot.subject && String(editingSlot.subject.id) === String(s.id) ? 'selected' : ''}>${esc(s.code)} — ${esc(s.title)}</option>`
+    ).join('');
+    const teacherOptions = `<option value="">Unassigned</option>` + (meta.teachers || []).map(t =>
+      `<option value="${t.id}" ${editingSlot && editingSlot.teacher && String(editingSlot.teacher.id) === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`
+    ).join('');
+    const excTeacherOptions = `<option value="">Unassigned</option>` + (meta.teachers || []).map(t =>
+      `<option value="${t.id}" ${excSlot && excSlot.teacher && String(excSlot.teacher.id) === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`
+    ).join('');
 
     const conflicts = (routine && routine.teacherConflicts) || [];
     const conflictBanner = conflicts.length
@@ -446,24 +582,46 @@
           `${esc(c.teacherName)} (${esc(c.day)} ${esc(c.start)}–${esc(c.end)}) also in ${esc(c.conflictingSectionName)} (${esc(c.subjectCode)})`).join(' · ')}</div>`
       : '';
 
-    const days = routine?.days || [];
-    const times = [...new Set(days.flatMap(d => d.slots.map(s => s.start)))].sort();
+    const rawDays = routine?.days || [];
+    const dayMap = Object.fromEntries(rawDays.map(d => [d.day, d]));
+    const weekDays = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY'];
+    ['FRIDAY', 'SATURDAY'].forEach(d => { if (dayMap[d] && (dayMap[d].slots || []).length) weekDays.push(d); });
+    const weekStartDate = routine && routine.weekStart ? new Date(routine.weekStart + 'T00:00:00') : null;
+    const days = weekDays.map((dayName, idx) => {
+      if (dayMap[dayName]) return dayMap[dayName];
+      let dateStr = null;
+      if (weekStartDate && !Number.isNaN(weekStartDate.getTime())) {
+        const dt = new Date(weekStartDate);
+        dt.setDate(dt.getDate() + idx);
+        dateStr = dt.toISOString().slice(0, 10);
+      }
+      return { day: dayName, date: dateStr, slots: [] };
+    });
+    const allSlots = days.flatMap(d => d.slots || []);
+    const times = [...new Set(allSlots.map(s => s.start))].sort();
+    const periodHeader = startTime => {
+      const ends = allSlots.filter(s => s.start === startTime).map(s => s.end).filter(Boolean).sort();
+      if (!ends.length) return esc(startTime);
+      const shortestEnd = ends[0];
+      return `${esc(startTime)}–${esc(shortestEnd)}`;
+    };
     const slotCell = s => {
-            const exBadge = s.cancelled ? ' <span class="badge">CANCELLED</span>'
-              : (s.exception ? ' <span class="badge">RESCHEDULED</span>' : '');
-            const rowConflicts = (s.teacherConflicts || []).length
-              ? `<p class="err">Teacher clash with ${s.teacherConflicts.map(c => esc(c.conflictingSectionName) + ' ' + esc(c.start) + '–' + esc(c.end)).join(', ')}</p>` : '';
-            return `<div class="slot-item" style="margin-top:8px">
-              <b>${esc(s.subject.code)}</b> · ${esc(s.start)}–${esc(s.end)} · Rm ${esc(s.room)}${s.teacher ? ' · ' + esc(s.teacher.name) : ''}${exBadge}
-              ${s.exception && s.exception.note ? `<div class="sub">${esc(s.exception.note)}</div></details>` : ''}
-              ${rowConflicts}
-              ${isRoomCr ? `<details><summary>Manage slot</summary><div class="row-wrap">
-                <button class="btn sm ghost" type="button" data-sec-edit-slot="${s.id}">Edit</button>
-                <button class="btn sm ghost" type="button" data-sec-exc-slot="${s.id}">Date exception</button>
-                ${s.exception ? `<button class="btn sm ghost" type="button" data-sec-del-exc="${s.exception.id}">Clear exception</button>` : ''}
-                <button class="btn sm danger" type="button" data-sec-del-slot="${s.id}">Delete</button>
-              </div></details>` : ''}
-            </div>`;
+      const exBadge = s.cancelled ? ' <span class="tag">CANCELLED</span>'
+        : (s.exception ? ' <span class="tag on">RESCHEDULED</span>' : '');
+      const rowConflicts = (s.teacherConflicts || []).length
+        ? `<p class="err">Teacher clash with ${s.teacherConflicts.map(c => esc(c.conflictingSectionName) + ' ' + esc(c.start) + '–' + esc(c.end)).join(', ')}</p>` : '';
+      return `<div class="slot-item ${s.cancelled ? 'slot-cancelled' : ''}">
+        <span class="slot-code">${esc(s.subject.code)}</span>${exBadge}
+        <div class="slot-meta">${esc(s.start)}–${esc(s.end)} · Rm ${esc(s.room)}${s.teacher ? '<br>' + esc(s.teacher.name) : ''}</div>
+        ${s.exception && s.exception.note ? `<div class="sub" style="margin:4px 0 0">${esc(s.exception.note)}</div>` : ''}
+        ${rowConflicts}
+        ${isRoomCr ? `<details><summary>Manage slot</summary><div class="row-wrap" style="margin-top:6px">
+          <button class="btn xs ghost" type="button" data-sec-edit-slot="${s.id}">Edit</button>
+          <button class="btn xs ghost" type="button" data-sec-exc-slot="${s.id}">Exception</button>
+          ${s.exception ? `<button class="btn xs ghost" type="button" data-sec-del-exc="${s.exception.id}">Clear</button>` : ''}
+          <button class="btn xs danger" type="button" data-sec-del-slot="${s.id}">Delete</button>
+        </div></details>` : ''}
+      </div>`;
     };
     const dayCells = slots => {
       const cells = [];
@@ -473,33 +631,29 @@
         while (starting.length && column + span < times.length &&
                starting.every(slot => slot.end > times[column + span]) &&
                !slots.some(slot => slot.start === times[column + span])) span++;
-        cells.push(`<td colspan="${span}">${starting.map(slotCell).join('')}</td>`);
+        cells.push(`<td colspan="${span}" class="${starting.length ? '' : 'empty-slot'}">${starting.map(slotCell).join('')}</td>`);
         column += span;
       }
       return cells.join('');
     };
-    const daysHtml = times.length ? `<div class="routine-scroll"><table class="room-grid">
-      <caption>${esc(routine.sectionName)} timetable</caption><thead><tr><th scope="col">Day</th>
-      ${times.map(t => `<th scope="col">${esc(t)}</th>`).join('')}</tr></thead><tbody>
-      ${days.map(day => `<tr><th scope="row">${esc(DAY_SHORT[day.day])} ${esc(day.date || '')}</th>
-        ${dayCells(day.slots)}</tr>`).join('')}
-      </tbody></table></div>` : '<p class="sub">No slots scheduled for this section.</p>';
+    const daysHtml = times.length ? `<div class="routine-scroll" id="routine-panel" role="tabpanel" aria-labelledby="routine-tab-${esc(activeSecId)}"><table class="room-grid">
+      <caption>${esc(routine.sectionName)} weekly timetable (${times.length} periods)</caption><thead><tr><th scope="col">Day \\ Period</th>
+      ${times.map(t => `<th scope="col">${periodHeader(t)}</th>`).join('')}</tr></thead><tbody>
+      ${days.map(day => `<tr><th scope="row">${esc(DAY_SHORT[day.day] || day.day)}${day.date ? '<br><small class="sub">' + esc(day.date) + '</small>' : ''}</th>
+        ${dayCells(day.slots || [])}</tr>`).join('')}
+      </tbody></table></div>` : `<div id="routine-panel" role="tabpanel" aria-labelledby="routine-tab-${esc(activeSecId)}"><p class="sub" style="margin-top:12px">No slots scheduled for this section yet.</p></div>`;
 
-    const editingSlot = workspace.editSlotId && routine
-      ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.editSlotId))
-      : null;
-    const excSlot = workspace.exceptionSlotId && routine
-      ? (routine.days || []).flatMap(d => d.slots || []).find(s => String(s.id) === String(workspace.exceptionSlotId))
-      : null;
     const copyPreview = workspace.copyPreview;
 
-    return `<section style="margin-top:24px">
+    return `<section style="margin-top:12px">
       <h2>Section routine${routine ? ` — ${esc(routine.sectionName)}` : ''}</h2>
-      <div class="row-wrap" style="align-items:end;margin-top:8px">
-        <div class="row-wrap" role="group" aria-label="Routine sections">${sectionTabs}</div>
-        <label>Week of <input id="roomRoutineWeek" type="date" value="${esc(workspace.routineWeekOf || '')}"></label>
-        <button class="btn sm ghost" type="button" id="roomRoutineTemplate">Recurring view</button>
-        ${isRoomCr ? '<button class="btn sm ghost" type="button" id="roomRoutineHistory">Action history</button>' : ''}
+      <div class="row-wrap" style="justify-content:space-between;align-items:end;margin-top:8px">
+        <div class="routine-tabs" role="tablist" aria-label="Section routine tabs">${sectionTabs}</div>
+        <div class="row-wrap" style="align-items:end">
+          <label>Week of <input id="roomRoutineWeek" type="date" value="${esc(workspace.routineWeekOf || '')}"></label>
+          <button class="btn sm ghost" type="button" id="roomRoutineTemplate">Recurring view</button>
+          ${isRoomCr ? '<button class="btn sm ghost" type="button" id="roomRoutineHistory">Action history</button>' : ''}
+        </div>
       </div>
       ${workspace.routineMsg ? `<p class="ok-msg" style="margin-top:8px">${esc(workspace.routineMsg)}</p>` : ''}
       ${conflictBanner}
@@ -537,7 +691,7 @@
             <input name="endTime" type="time" value="${esc(excSlot.end)}">
             <input name="room" placeholder="Room" value="${esc(excSlot.room)}" maxlength="30">
           </div>
-          <select name="teacherId" style="margin-top:6px">${teacherOptions}</select>
+          <select name="teacherId" style="margin-top:6px">${excTeacherOptions}</select>
           <input name="note" placeholder="Optional note" maxlength="250" style="margin-top:6px">
           <div class="row-wrap" style="margin-top:8px">
             <button class="btn sm">Save exception</button>
@@ -574,23 +728,94 @@
 
   function formatAssistantAnswer(text) {
     const blocks = [];
-    let bullets = [];
-    const flush = () => {
-      if (bullets.length) blocks.push('<ul>' + bullets.join('') + '</ul>');
-      bullets = [];
+    let listTag = null;
+    let items = [];
+    let tableRows = [];
+    let inCode = false;
+    let codeLines = [];
+    const flushList = () => {
+      if (items.length && listTag) blocks.push(`<${listTag}>${items.join('')}</${listTag}>`);
+      listTag = null;
+      items = [];
     };
-    for (const line of String(text ?? '').split(/\r?\n/)) {
-      const safe = esc(line.trim()).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-      if (/^[-*]\s/.test(safe)) {
-        bullets.push('<li>' + safe.slice(2) + '</li>');
+    const flushTable = () => {
+      if (!tableRows.length) return;
+      const splitRow = r => r.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      const isSep = r => /^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/.test(r);
+      const hasHeader = tableRows.length >= 2 && isSep(tableRows[1]);
+      if (hasHeader) {
+        const heads = splitRow(tableRows[0]).map(c => `<th>${formatInline(c)}</th>`).join('');
+        const body = tableRows.slice(2).map(r => `<tr>${splitRow(r).map(c => `<td>${formatInline(c)}</td>`).join('')}</tr>`).join('');
+        blocks.push(`<div class="ans-table-wrap"><table class="ans-table"><thead><tr>${heads}</tr></thead><tbody>${body}</tbody></table></div>`);
       } else {
-        flush();
-        if (safe) blocks.push(/^#{1,6}\s/.test(safe)
-          ? '<p><strong>' + safe.replace(/^#{1,6}\s+/, '') + '</strong></p>'
-          : '<p>' + safe + '</p>');
+        tableRows.forEach(r => blocks.push('<p>' + formatInline(r) + '</p>'));
+      }
+      tableRows = [];
+    };
+    const formatInline = s => {
+      const links = [];
+      let html = esc(s)
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+          const clean = safeUrl(url);
+          if (!clean) return label;
+          const idx = links.length;
+          links.push(`<a href="${esc(clean)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+          return `\u0000L${idx}\u0000`;
+        })
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/(https?:\/\/[^\s<]+)/g, url => {
+          const clean = safeUrl(url.replace(/[.,;!?)]+$/, ''));
+          const trail = url.slice(url.replace(/[.,;!?)]+$/, '').length);
+          return clean ? `<a href="${esc(clean)}" target="_blank" rel="noopener noreferrer">${url.slice(0, url.length - trail.length)}</a>${trail}` : url;
+        });
+      return html.replace(/\u0000L(\d+)\u0000/g, (_, idx) => links[Number(idx)] || '');
+    };
+    for (const rawLine of String(text ?? '').split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (/^```/.test(trimmed)) {
+        flushList();
+        flushTable();
+        if (inCode) {
+          blocks.push(`<pre class="ans-code"><code>${esc(codeLines.join('\n'))}</code></pre>`);
+          codeLines = [];
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeLines.push(rawLine);
+        continue;
+      }
+      if (/^\|.+\|$/.test(trimmed)) {
+        flushList();
+        tableRows.push(trimmed);
+        continue;
+      }
+      flushTable();
+      if (/^[-*]\s+/.test(trimmed)) {
+        if (listTag !== 'ul') { flushList(); listTag = 'ul'; }
+        items.push('<li>' + formatInline(trimmed.replace(/^[-*]\s+/, '')) + '</li>');
+      } else if (/^\d+\.\s+/.test(trimmed)) {
+        if (listTag !== 'ol') { flushList(); listTag = 'ol'; }
+        items.push('<li>' + formatInline(trimmed.replace(/^\d+\.\s+/, '')) + '</li>');
+      } else {
+        flushList();
+        if (/^-{3,}$/.test(trimmed)) {
+          blocks.push('<hr class="ans-hr">');
+        } else if (trimmed) {
+          blocks.push(/^#{1,6}\s+/.test(trimmed)
+            ? '<p class="ans-head"><strong>' + formatInline(trimmed.replace(/^#{1,6}\s+/, '')) + '</strong></p>'
+            : '<p>' + formatInline(trimmed) + '</p>');
+        }
       }
     }
-    flush();
+    if (inCode && codeLines.length) blocks.push(`<pre class="ans-code"><code>${esc(codeLines.join('\n'))}</code></pre>`);
+    flushList();
+    flushTable();
     return blocks.join('');
   }
 
@@ -701,47 +926,70 @@
         <p class="sub" style="margin-top:4px">Changing the default folder affects future uploads only; existing classroom file references remain intact.</p>`
       : '';
 
+    const callbackUrl = drive.redirectUri || (location.origin + '/drive-callback.html');
+    let originMismatch = false;
+    let callbackOrigin = '';
+    try {
+      callbackOrigin = new URL(callbackUrl).origin;
+      originMismatch = drive.oauthConfigured && callbackOrigin !== location.origin;
+    } catch { /* ignore malformed URL */ }
     const crControls = isCr
-      ? `<div class="row-wrap" style="margin-top:8px">
-          ${!drive.oauthConfigured ? '<p class="sub">Google Drive needs OAuth configuration on the backend before it can connect.</p>' : ''}
-          ${drive.oauthConfigured && drive.status === 'DISCONNECTED'
-            ? '<button class="btn sm" type="button" data-drive-auth="CONNECT">Connect Google Drive</button>'
+      ? `<div class="row-wrap" style="margin-top:10px">
+          ${drive.status === 'DISCONNECTED'
+            ? `<button class="btn sm" type="button" data-drive-auth="CONNECT" ${drive.oauthConfigured ? '' : 'disabled'}>Connect Google Drive</button>`
             : ''}
           ${drive.status === 'EXPIRED' || drive.status === 'CONNECTED'
-            ? '<button class="btn sm ghost" type="button" data-drive-auth="RECONNECT">Reconnect Google Drive</button>'
+            ? `<button class="btn sm ghost" type="button" data-drive-auth="RECONNECT" ${drive.oauthConfigured ? '' : 'disabled'}>Reconnect Google Drive</button>`
             : ''}
           ${drive.status === 'HANDOVER_REQUIRED' || drive.status === 'CONNECTED'
-            ? '<button class="btn sm ghost" type="button" data-drive-auth="HANDOVER">CR handover</button>'
+            ? `<button class="btn sm ghost" type="button" data-drive-auth="HANDOVER" ${drive.oauthConfigured ? '' : 'disabled'}>CR handover</button>`
             : ''}
           ${drive.status !== 'DISCONNECTED'
             ? '<button class="btn sm danger" type="button" id="driveDisconnectBtn">Disconnect</button>'
             : ''}
         </div>
+        ${!drive.oauthConfigured ? `<div class="drive-callout">
+          <p><strong>Google Drive OAuth is not configured on the backend server yet.</strong></p>
+          <p>Set real <code>GOOGLE_DRIVE_CLIENT_ID</code>, <code>GOOGLE_DRIVE_CLIENT_SECRET</code>, <code>GOOGLE_DRIVE_REDIRECT_URI</code> (recommended: <code>${esc(location.origin + '/drive-callback.html')}</code>), and <code>DRIVE_TOKEN_ENCRYPTION_KEY</code> in the backend environment, then restart the server.</p>
+          <p class="sub" style="margin:0">In the meantime, classroom file uploads automatically use local storage.</p>
+        </div>` : ''}
+        ${originMismatch ? `<div class="drive-callout">
+          <p><strong>Origin mismatch detected for Google Drive callback.</strong></p>
+          <p>Backend redirect URI is <code>${esc(callbackUrl)}</code>, but you are viewing <code>${esc(location.origin)}</code>. Open ClassSync at <a href="${esc(callbackOrigin)}/#classrooms">${esc(callbackOrigin)}</a> or update <code>GOOGLE_DRIVE_REDIRECT_URI</code> so the OAuth callback shares your login session.</p>
+        </div>` : ''}
+        ${workspace.driveError ? `<p class="err" style="margin-top:8px" role="alert">${esc(workspace.driveError)}</p>` : ''}
         ${folderSelector}`
       : '';
+
+    const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const uploadBox = isStaff ? `<form id="roomDirectFileForm" class="row-wrap" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+      <input name="file" type="file" required aria-label="Upload classroom file">
+      <button class="btn sm" type="submit">Upload file</button>
+    </form>` : '';
 
     const fileRows = files.map(f => `<article style="padding:8px 0;border-bottom:1px solid var(--line)">
       <div class="row-wrap" style="justify-content:space-between;align-items:center">
         <div>
           <b>${esc(f.name)}</b> <span class="tag">${esc(f.storageType)}</span>
-          <span class="sub">by ${esc(f.uploadedByName)}${f.providerFolderId ? ' · Folder ' + esc(f.providerFolderId) : ''}${f.parentItemType ? ' · Linked to ' + esc(f.parentItemType) + ' #' + esc(f.parentItemId) : ''}</span>
+          <span class="sub">by ${esc(f.uploadedByName)}${room.role !== 'STUDENT' && f.providerFolderId ? ' · Folder ' + esc(f.providerFolderId) : ''}${f.parentItemType ? ' · Linked to ' + esc(f.parentItemType) + ' #' + esc(f.parentItemId) : ''}</span>
         </div>
         <button class="btn sm ghost" type="button" data-dl-url="${esc(f.downloadUrl)}" data-dl-name="${esc(f.name)}">Download</button>
       </div>
     </article>`).join('');
 
     return `<section class="card" style="margin-top:16px">
-      <h2>Settings · Storage · Google Drive</h2>
+      ${room.role !== 'STUDENT' ? `<h2>Settings · Storage · Google Drive</h2>
       <p><b>Status:</b> <span class="tag">${esc(drive.status)}</span>
         ${drive.ownerName ? ` · Owner: ${esc(drive.ownerName)}` : ''}
         ${drive.connectedAccountEmail ? ` (${esc(drive.connectedAccountEmail)})` : ''}</p>
       <p><b>Default folder:</b> ${drive.folderId ? `${esc(drive.folderName || 'Selected')} (<code>${esc(drive.folderId)}</code>)` : 'Not selected yet'}</p>
-      <p class="sub">Scope: <code>${esc(drive.grantedScope || 'https://www.googleapis.com/auth/drive.file')}</code></p>
+      <p class="sub">Scope: <code>${esc(drive.grantedScope || 'https://www.googleapis.com/auth/drive.file')}</code> · Callback URI: <code>${esc(callbackUrl)}</code></p>
       ${drive.lastError ? `<p class="err">${esc(drive.lastError)}</p>` : ''}
       ${drive.sharingBoundaryNotice ? `<p class="sub">${esc(drive.sharingBoundaryNotice)}</p>` : ''}
-      ${crControls}
+      ${crControls}` : ''}
       <h3 style="margin-top:14px">Classroom files (${files.length})</h3>
-      ${fileRows || '<p class="sub">No files uploaded in this classroom yet.</p>'}
+      ${uploadBox}
+      ${fileRows || '<p class="sub" style="margin-top:8px">No files uploaded in this classroom yet.</p>'}
     </section>`;
   }
 
@@ -924,8 +1172,34 @@
     classrooms() {
       const workspace = state.workspace;
       if (workspace) {
-        const { room, sections, selectedSection } = workspace;
-        const options = sections.map(s => `<option value="${s.id}" ${s.id === selectedSection ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+        const { room } = workspace;
+        const activeTab = workspace.activeTab || 'notices';
+        const feed = workspace.feed || [];
+        const asgCount = feed.filter(i => i.type === 'ASSIGNMENT').length;
+        const formCount = feed.filter(i => i.type === 'FORM' || i.type === 'POLL').length;
+        const notifCount = (workspace.notifications || []).length;
+        const fileCount = (workspace.files || []).length;
+        const tabs = [
+          ['notices', 'Notices & Overview', (workspace.notices || []).length],
+          ['assignments', 'Assignments', asgCount],
+          ['forms', 'Forms & Polls', formCount],
+          ['routine', 'Routine', workspace.routine ? workspace.routine.totalSlots : null],
+          ['chat', 'Chat', (workspace.chatMessages || []).length],
+          ['assistant', 'AI Assistant', notifCount],
+          ['files', 'Files & Drive', fileCount]
+        ];
+        const tabBar = `<nav class="room-tabs" role="tablist" aria-label="Classroom workspace tabs">
+          ${tabs.map(([id, label, count]) => `<button type="button" role="tab" aria-selected="${activeTab === id}" class="room-tab ${activeTab === id ? 'on' : ''}" data-room-tab="${id}">${esc(label)}${count !== null && count !== undefined ? `<span class="tab-count">${count}</span>` : ''}</button>`).join('')}
+        </nav>`;
+        let tabBody = '';
+        if (activeTab === 'notices') tabBody = renderWorkspaceNoticesTab(workspace);
+        else if (activeTab === 'assignments') tabBody = renderWorkspaceAssignmentsTab(workspace);
+        else if (activeTab === 'forms') tabBody = renderWorkspaceFormsTab(workspace);
+        else if (activeTab === 'routine') tabBody = renderWorkspaceRoutine(workspace);
+        else if (activeTab === 'chat') tabBody = renderWorkspaceChat(workspace);
+        else if (activeTab === 'assistant') tabBody = renderWorkspaceAssistantAndNotifications(workspace);
+        else tabBody = renderWorkspaceDriveStorage(workspace);
+
         return `<div class="row-wrap" style="justify-content:space-between;align-items:center;margin-bottom:14px">
             <div class="row-wrap" style="align-items:center">
               <button class="btn ghost sm" type="button" id="switchRoom">← Switch classroom</button>
@@ -934,49 +1208,10 @@
             <button class="btn sm danger" type="button" id="leaveCurrentRoom">Leave classroom</button>
           </div>
           <h1>${esc(room.name)}</h1>
-          ${state.error ? `<p class="err" role="alert">${esc(state.error)}</p>` : ''}
+          ${tabBar}
+          <p class="err" id="roomInlineErr" role="alert" ${state.error ? '' : 'hidden'}>${esc(state.error)}</p>
           ${state.statusMsg ? `<p class="ok-msg" role="status">${esc(state.statusMsg)}</p>` : ''}
-          <div class="grid" style="margin-top:16px">
-            <div class="card">
-              <h2>Classroom notices</h2>
-              <form id="searchRoomNotices" class="row"><input aria-label="Search notices" name="q" placeholder="Search notices…" value="${esc(workspace.query || '')}"><button class="btn sm ghost" type="submit">Search</button></form>
-              <div class="stack" style="margin-top:12px">
-                ${(workspace.notices || []).map(n => `<article style="padding:10px 0;border-bottom:1px solid var(--line)"><h3>${esc(n.title)}</h3><p>${esc(n.body)}</p></article>`).join('') || '<p class="sub" style="margin:0">No notices found.</p>'}
-              </div>
-              ${['CR', 'TEACHER'].includes(room.role) ? `<form id="publishRoomNotice" class="stack" style="margin-top:14px">
-                <h3>Post notice</h3>
-                <input name="title" placeholder="Notice title" aria-label="Notice title" required maxlength="150">
-                <textarea name="body" placeholder="Notice text" aria-label="Notice text" rows="2" maxlength="5000"></textarea>
-                <button class="btn sm" type="submit">Publish notice</button>
-              </form>` : ''}
-            </div>
-            <div class="card stack">
-              <h2>Sections &amp; access</h2>
-              <form id="selectSection" class="stack">
-                <label>My section <select name="section" required style="margin-top:6px"><option value="">Choose a section</option>${options}</select></label>
-                <button class="btn sm" type="submit">Save section</button>
-              </form>
-              ${room.role === 'CR' || room.teacherCreator ? `<form id="addSection" class="row">
-                <input name="name" placeholder="New section name" aria-label="New section name" maxlength="100" required>
-                <button class="btn sm" type="submit">Add section</button>
-              </form>` : ''}
-              ${room.role === 'CR' ? `<div class="stack" style="padding-top:10px;border-top:1px solid var(--line)">
-                <h3 style="margin:0">Invitations</h3>
-                <p>Student key: <code>${esc(room.studentKey)}</code></p>
-                <div class="row-wrap">
-                  <button class="btn sm ghost" type="button" id="rotateKey">Replace student key</button>
-                  <button class="btn sm" type="button" id="issueInvite">Create teacher link (24 hours)</button>
-                  <button class="btn sm danger" type="button" id="revokeInvite">Revoke teacher link</button>
-                </div>
-                ${state.invitation ? `<label>Single-use teacher link <input readonly value="${esc(state.invitation)}" style="margin-top:6px"></label>` : ''}
-              </div>` : ''}
-            </div>
-          </div>
-          ${renderWorkspaceE12(workspace)}
-          ${renderWorkspaceRoutine(workspace)}
-          ${renderWorkspaceChat(workspace)}
-          ${renderWorkspaceAssistantAndNotifications(workspace)}
-          ${renderWorkspaceDriveStorage(workspace)}`;
+          ${tabBody}`;
       }
       const rooms = (state.classrooms || []).map(room => {
         const requests = (room.requests || []).map(u => `<div class="row-wrap" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">
@@ -1322,6 +1557,49 @@
     }
   }
 
+  async function openRoomWorkspace(roomId, initialTab = 'notices') {
+    const path = '/classrooms/' + roomId;
+    const workspace = await Api.get(path);
+    workspace.notices = (await Api.get(path + '/notices')).content;
+    const secParam = workspace.selectedSection ? `?sectionId=${workspace.selectedSection}` : '';
+    const e12Reqs = [
+      Api.get(path + '/routine' + secParam),
+      Api.get(path + '/routine/meta'),
+      Api.get(path + '/feed'),
+      Api.get(path + '/polls'),
+      Api.get(path + '/notifications'),
+      workspace.room.role === 'STUDENT' ? null : Api.get(path + '/storage/google-drive'),
+      Api.get(path + '/files'),
+      Api.get(path + '/chat/messages?size=50'),
+      Api.get(path + '/chat/online')
+    ];
+    if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
+    const [routineRes, metaRes, feedRes, pollRes, notifRes, driveRes, filesRes, chatRes, onlineRes, teachRes] = await Promise.all(e12Reqs);
+    workspace.activeTab = initialTab || 'notices';
+    workspace.routine = routineRes;
+    workspace.routineMeta = metaRes;
+    workspace.feed = feedRes;
+    workspace.polls = pollRes;
+    workspace.notifications = notifRes || [];
+    workspace.driveStatus = driveRes || null;
+    workspace.driveError = '';
+    workspace.files = filesRes || [];
+    workspace.chatMessages = (chatRes || []).slice().reverse();
+    workspace.chatOnline = (onlineRes && onlineRes.online) || [];
+    workspace.driveFolders = [];
+    workspace.detachNotice = null;
+    workspace.pendingUploadKey = null;
+    workspace.teaching = teachRes || null;
+    workspace.assistantMessages = [];
+    workspace.assistantLoading = false;
+    workspace.assistantError = '';
+    workspace.assistantClarification = null;
+    workspace.routineSectionId = workspace.routine?.sectionId || workspace.selectedSection || null;
+    state.workspace = workspace;
+    state.error = '';
+    if (window.ChatSocket) window.ChatSocket.openRoom(workspace.room.id);
+  }
+
   async function loadPage(v) {
     state.loading = true;
     state.error = '';
@@ -1333,7 +1611,20 @@
         await Promise.all(rooms.filter(r => r.role === 'CR').map(async r => {
           r.requests = await Api.get(`/classrooms/${r.id}/requests`);
         }));
-        if (Api.user()?.id === account) state.classrooms = rooms;
+        if (Api.user()?.id === account) {
+          state.classrooms = rooms;
+          const reopenRaw = sessionStorage.getItem('classsync.reopenRoom') || localStorage.getItem('classsync.reopenRoom');
+          if (reopenRaw) {
+            sessionStorage.removeItem('classsync.reopenRoom');
+            try { localStorage.removeItem('classsync.reopenRoom'); } catch { /* ignore */ }
+            try {
+              const reopen = JSON.parse(reopenRaw);
+              if (reopen && reopen.roomId && rooms.some(r => String(r.id) === String(reopen.roomId) && r.approved)) {
+                await openRoomWorkspace(reopen.roomId, reopen.tab || 'files');
+              }
+            } catch { /* ignore malformed reopen state */ }
+          }
+        }
       } catch (ex) { state.error = fmtErr(ex); }
     } else if (v === 'home') await fetchHomeData();
     else if (v === 'routine') await fetchRoutineData();
@@ -1913,8 +2204,16 @@
     if (v === 'classrooms') {
       const roomAction = async action => {
         const account = Api.user()?.id;
-        try { state.error = ''; await action(); }
-        catch (ex) { state.error = fmtErr(ex); showToast('Classroom update failed', state.error); return; }
+        state.error = '';
+        const errBox = $('#roomInlineErr');
+        if (errBox) { errBox.textContent = ''; errBox.hidden = true; }
+        try { await action(); }
+        catch (ex) {
+          state.error = fmtErr(ex);
+          if (errBox) { errBox.textContent = state.error; errBox.hidden = false; }
+          showToast('Classroom update failed', state.error);
+          return;
+        }
         if (Api.isLoggedIn() && Api.user()?.id === account && currentPage() === v) draw(v);
         else { state.workspace = null; state.invitation = null; }
       };
@@ -1922,30 +2221,160 @@
       if (state.workspace) {
         const path = '/classrooms/' + state.workspace.room.id;
         const workspace = state.workspace;
-        document.querySelectorAll('.tag-picker').forEach(picker => {
-          const choices = [...picker.querySelectorAll('input[type=checkbox][name]')];
-          const all = picker.querySelector('[data-all-sections]');
-          picker.querySelector('input[type=search]').oninput = event => {
-            const query = event.target.value.toLowerCase().trim();
-            choices.forEach(input => input.parentElement.hidden = !input.parentElement.textContent.toLowerCase().includes(query));
+        document.querySelectorAll('[data-room-tab]').forEach(btn => {
+          btn.onclick = () => {
+            workspace.activeTab = btn.dataset.roomTab;
+            state.error = '';
+            state.statusMsg = '';
+            draw(v);
           };
-          picker.onchange = event => {
-            if (all && event?.target === all) choices.forEach(input => input.checked = false);
-            if (all) all.checked = !choices.some(input => input.checked);
-            picker.querySelector('summary').textContent = all
-              ? (all.checked ? 'All sections' : 'Sections (' + choices.filter(input => input.checked).length + ')')
-              : 'Subjects';
-            const chips = picker.querySelector('.selected-tags');
-            chips.replaceChildren();
-            choices.filter(input => input.checked).forEach(input => {
-              const chip = document.createElement('button');
-              chip.type = 'button';
-              chip.textContent = input.parentElement.textContent.trim() + ' \u00d7';
-              chip.onclick = () => input.click();
-              chips.append(chip);
+        });
+        if (!window.__notionMsGlobalBound) {
+          window.__notionMsGlobalBound = true;
+          document.addEventListener('click', e => {
+            document.querySelectorAll('.notion-ms.open').forEach(ms => {
+              if (!ms.contains(e.target)) {
+                ms.classList.remove('open');
+                const m = ms.querySelector('.notion-ms-menu');
+                if (m) m.hidden = true;
+              }
+            });
+          });
+        }
+        document.querySelectorAll('.notion-ms').forEach(picker => {
+          const checkboxes = [...picker.querySelectorAll('input[type="checkbox"][name]')];
+          const control = picker.querySelector('.notion-ms-control');
+          const pillsBox = picker.querySelector('.notion-ms-pills');
+          const searchInput = picker.querySelector('.notion-ms-input');
+          const menu = picker.querySelector('.notion-ms-menu');
+          const noMatchHint = picker.querySelector('.notion-ms-nomatch');
+          const optButtons = [...picker.querySelectorAll('.notion-ms-opt')];
+          const isSectionPicker = picker.dataset.msName === 'sectionIds';
+          let activeIdx = -1;
+
+          const visibleOptions = () => optButtons.filter(btn => !btn.hidden);
+          const highlightActive = () => {
+            const visible = visibleOptions();
+            if (activeIdx >= visible.length) activeIdx = visible.length - 1;
+            optButtons.forEach(btn => btn.classList.remove('active'));
+            if (activeIdx >= 0 && visible[activeIdx]) {
+              visible[activeIdx].classList.add('active');
+              visible[activeIdx].scrollIntoView({ block: 'nearest' });
+            }
+          };
+
+          const filterOptions = () => {
+            const q = searchInput.value.toLowerCase().trim();
+            let shown = 0;
+            optButtons.forEach(btn => {
+              const hay = btn.dataset.msSearch || btn.textContent.toLowerCase();
+              const hide = Boolean(q && !hay.includes(q));
+              btn.hidden = hide;
+              if (!hide) shown++;
+            });
+            if (noMatchHint) noMatchHint.hidden = !(q && shown === 0);
+            activeIdx = shown > 0 ? 0 : -1;
+            highlightActive();
+          };
+
+          const setOpen = open => {
+            if (open) {
+              document.querySelectorAll('.notion-ms.open').forEach(other => {
+                if (other !== picker) {
+                  other.classList.remove('open');
+                  const om = other.querySelector('.notion-ms-menu');
+                  if (om) om.hidden = true;
+                }
+              });
+              filterOptions();
+            } else {
+              activeIdx = -1;
+              highlightActive();
+            }
+            picker.classList.toggle('open', open);
+            menu.hidden = !open;
+          };
+
+          const sync = () => {
+            pillsBox.replaceChildren();
+            const checked = checkboxes.filter(cb => cb.checked);
+            if (!checked.length && isSectionPicker) {
+              const allTag = document.createElement('span');
+              allTag.className = 'notion-ms-empty';
+              allTag.textContent = 'All sections';
+              pillsBox.append(allTag);
+            }
+            checked.forEach(cb => {
+              const pill = document.createElement('span');
+              pill.className = `notion-pill ${cb.dataset.color || 'c0'}`;
+              pill.append(document.createTextNode(cb.dataset.label || cb.value));
+              const rm = document.createElement('button');
+              rm.type = 'button';
+              rm.setAttribute('aria-label', `Remove ${cb.dataset.label || cb.value}`);
+              rm.textContent = '×';
+              rm.onclick = e => { e.stopPropagation(); cb.checked = false; sync(); };
+              pill.append(rm);
+              pillsBox.append(pill);
+            });
+            optButtons.forEach(btn => {
+              const cb = checkboxes.find(c => c.value === btn.dataset.msVal);
+              const sel = Boolean(cb && cb.checked);
+              btn.classList.toggle('sel', sel);
+              btn.setAttribute('aria-selected', sel ? 'true' : 'false');
+              const chkEl = btn.querySelector('.notion-ms-check');
+              if (chkEl) chkEl.textContent = sel ? '✓' : '';
             });
           };
-          picker.onchange();
+
+          control.onclick = () => { setOpen(true); searchInput.focus(); };
+          searchInput.onfocus = () => setOpen(true);
+          searchInput.oninput = () => { setOpen(true); filterOptions(); };
+          searchInput.onkeydown = e => {
+            if (e.key === 'Escape') { setOpen(false); return; }
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (menu.hidden) setOpen(true);
+              const visible = visibleOptions();
+              if (visible.length) { activeIdx = (activeIdx + 1) % visible.length; highlightActive(); }
+              return;
+            }
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              if (menu.hidden) setOpen(true);
+              const visible = visibleOptions();
+              if (visible.length) { activeIdx = (activeIdx - 1 + visible.length) % visible.length; highlightActive(); }
+              return;
+            }
+            if (e.key === 'Backspace' && !searchInput.value) {
+              const checked = checkboxes.filter(cb => cb.checked);
+              if (checked.length) { checked[checked.length - 1].checked = false; sync(); }
+              return;
+            }
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const visible = visibleOptions();
+              const target = (activeIdx >= 0 && visible[activeIdx]) ? visible[activeIdx] : visible[0];
+              if (target) target.click();
+            }
+          };
+          optButtons.forEach(btn => {
+            btn.onclick = e => {
+              e.stopPropagation();
+              const cb = checkboxes.find(c => c.value === btn.dataset.msVal);
+              if (cb) { cb.checked = !cb.checked; sync(); }
+              if (searchInput.value) { searchInput.value = ''; filterOptions(); }
+              searchInput.focus();
+            };
+          });
+          const parentForm = picker.closest('form');
+          if (parentForm) {
+            parentForm.addEventListener('reset', () => setTimeout(() => {
+              searchInput.value = '';
+              filterOptions();
+              sync();
+            }, 0));
+          }
+          sync();
         });
         const refreshNotices = async query => {
           const result = await Api.get(path + '/notices?q=' + encodeURIComponent(query));
@@ -1990,14 +2419,39 @@
         const refreshNotifications = async () => {
           workspace.notifications = await Api.get(path + '/notifications');
         };
-        $('#searchRoomNotices').onsubmit = e => {
+        if ($('#searchRoomNotices')) $('#searchRoomNotices').onsubmit = e => {
           e.preventDefault(); roomAction(() => refreshNotices(new FormData(e.target).get('q')));
         };
         if ($('#publishRoomNotice')) $('#publishRoomNotice').onsubmit = e => {
           e.preventDefault();
-          const body = Object.fromEntries(new FormData(e.target));
-          roomAction(async () => { await post(path + '/notices', body); await refreshNotices(''); });
+          const form = e.target;
+          const fd = new FormData(form);
+          const body = {
+            title: String(fd.get('title') || '').trim(),
+            body: String(fd.get('body') || '').trim(),
+            pinned: Boolean(fd.get('pinned')),
+            sectionIds: fd.getAll('sectionIds').map(Number),
+            subjectIds: fd.getAll('subjectIds').map(Number)
+          };
+          roomAction(async () => {
+            await post(path + '/notices', body);
+            form.reset();
+            showToast('Notice published', '');
+            await Promise.all([refreshNotices(''), refreshE12()]);
+          });
         };
+        document.querySelectorAll('[data-room-arch-notice]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await post(`${path}/notices/${btn.dataset.roomArchNotice}/archive`);
+            await Promise.all([refreshNotices(workspace.query || ''), refreshE12()]);
+          });
+        });
+        document.querySelectorAll('[data-room-del-notice]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await Api.del(`${path}/notices/${btn.dataset.roomDelNotice}`, { queueable: false });
+            await Promise.all([refreshNotices(workspace.query || ''), refreshE12()]);
+          });
+        });
         const update = async (suffix, body) => {
           await post(path + suffix, body);
           Object.assign(workspace, await Api.get(path));
@@ -2015,7 +2469,7 @@
           teacherCreator: Boolean(workspace.room.teacherCreator),
           pending: false
         });
-        $('#selectSection').onsubmit = e => {
+        if ($('#selectSection')) $('#selectSection').onsubmit = e => {
           e.preventDefault();
           workspace.routineSectionId = Number(e.target.section.value) || null;
           roomAction(() => update('/sections/' + e.target.section.value + '/select'));
@@ -2047,6 +2501,7 @@
           e.preventDefault();
           const form = e.target;
           const fd = new FormData(form);
+          const publishNow = Boolean(fd.get('publishNow'));
           const fileInput = form.querySelector('input[type="file"]');
           roomAction(async () => {
             let attachmentId = null;
@@ -2070,16 +2525,21 @@
               sectionIds: fd.getAll('sectionIds').map(Number),
               subjectIds: fd.getAll('subjectIds').map(Number)
             };
-            await post(path + '/assignments', body);
+            const created = await post(path + '/assignments', body);
+            if (publishNow && created && created.id) {
+              await post(path + '/assignments/' + created.id + '/publish');
+            }
             workspace.pendingUploadKey = null;
             workspace.files = await Api.get(path + '/files');
-            showToast('Assignment saved', '');
+            form.reset();
+            showToast(publishNow ? 'Assignment published' : 'Draft assignment saved', '');
             await refreshE12();
           });
         };
         if ($('#roomFormCreateForm')) $('#roomFormCreateForm').onsubmit = e => {
           e.preventDefault();
-          const fd = new FormData(e.target);
+          const form = e.target;
+          const fd = new FormData(form);
           roomAction(async () => {
             await post(path + '/forms', {
               title: String(fd.get('title') || '').trim(),
@@ -2089,13 +2549,15 @@
               sectionIds: fd.getAll('sectionIds').map(Number),
               subjectIds: fd.getAll('subjectIds').map(Number)
             });
+            form.reset();
             showToast('Form published', '');
             await refreshE12();
           });
         };
         if ($('#roomPollForm')) $('#roomPollForm').onsubmit = e => {
           e.preventDefault();
-          const fd = new FormData(e.target);
+          const form = e.target;
+          const fd = new FormData(form);
           const options = String(fd.get('optionsText') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
           roomAction(async () => {
             await post(path + '/polls', {
@@ -2104,8 +2566,9 @@
               identityMode: fd.get('identityMode'),
               resultVisibility: fd.get('resultVisibility'),
               sectionIds: fd.getAll('sectionIds').map(Number),
-              subjectIds: []
+              subjectIds: fd.getAll('subjectIds').map(Number)
             });
+            form.reset();
             showToast('Poll published', '');
             await refreshE12();
           });
@@ -2135,6 +2598,13 @@
         document.querySelectorAll('[data-room-arch-asg]').forEach(btn => {
           btn.onclick = () => roomAction(async () => { await post(`${path}/assignments/${btn.dataset.roomArchAsg}/archive`); await refreshE12(); });
         });
+        document.querySelectorAll('[data-room-del-asg]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await Api.del(`${path}/assignments/${btn.dataset.roomDelAsg}`, { queueable: false });
+            showToast('Assignment deleted', '');
+            await refreshE12();
+          });
+        });
         document.querySelectorAll('[data-room-detach-asg]').forEach(btn => {
           btn.onclick = () => roomAction(async () => {
             workspace.detachNotice = await post(`${path}/assignments/${btn.dataset.roomDetachAsg}/attachment/detach`);
@@ -2153,6 +2623,13 @@
         document.querySelectorAll('[data-room-arch-form]').forEach(btn => {
           btn.onclick = () => roomAction(async () => { await post(`${path}/forms/${btn.dataset.roomArchForm}/archive`); await refreshE12(); });
         });
+        document.querySelectorAll('[data-room-del-form]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await Api.del(`${path}/forms/${btn.dataset.roomDelForm}`, { queueable: false });
+            showToast('Form deleted', '');
+            await refreshE12();
+          });
+        });
         document.querySelectorAll('[data-room-subs]').forEach(btn => {
           btn.onclick = () => roomAction(async () => {
             const subs = await Api.get(`${path}/assignments/${btn.dataset.roomSubs}/submissions`);
@@ -2168,6 +2645,12 @@
         document.querySelectorAll('[data-room-close-poll]').forEach(btn => {
           btn.onclick = () => roomAction(async () => {
             await post(`${path}/polls/${btn.dataset.roomClosePoll}/close`);
+            await refreshE12();
+          });
+        });
+        document.querySelectorAll('[data-room-arch-poll]').forEach(btn => {
+          btn.onclick = () => roomAction(async () => {
+            await post(`${path}/polls/${btn.dataset.roomArchPoll}/archive`);
             await refreshE12();
           });
         });
@@ -2304,6 +2787,7 @@
           workspace.editSlotId = null;
           workspace.exceptionSlotId = null;
           workspace.copyPreview = null;
+          workspace.routineMsg = '';
           roomAction(refreshSectionRoutine);
         });
         if ($('#roomRoutineWeek')) $('#roomRoutineWeek').onchange = e => {
@@ -2490,7 +2974,7 @@
         };
         const refreshDrive = async () => {
           const [dRes, fRes] = await Promise.all([
-            Api.get(path + '/storage/google-drive'),
+            workspace.room.role === 'STUDENT' ? null : Api.get(path + '/storage/google-drive'),
             Api.get(path + '/files')
           ]);
           workspace.driveStatus = dRes;
@@ -2498,9 +2982,17 @@
         };
         document.querySelectorAll('[data-drive-auth]').forEach(btn => {
           btn.onclick = () => roomAction(async () => {
-            const flow = await post(path + '/storage/google-drive/authorize', { mode: btn.dataset.driveAuth });
-            sessionStorage.setItem('classsync.drive.pending', JSON.stringify({ roomId: workspace.room.id, state: flow.state }));
-            location.assign(flow.authorizationUrl);
+            workspace.driveError = '';
+            try {
+              const flow = await post(path + '/storage/google-drive/authorize', { mode: btn.dataset.driveAuth });
+              const pendingJson = JSON.stringify({ roomId: workspace.room.id, state: flow.state });
+              sessionStorage.setItem('classsync.drive.pending', pendingJson);
+              try { localStorage.setItem('classsync.drive.pending', pendingJson); } catch { /* ignore */ }
+              location.assign(flow.authorizationUrl);
+            } catch (ex) {
+              workspace.driveError = fmtErr(ex);
+              throw ex;
+            }
           });
         });
         if ($('#driveLoadFolders')) $('#driveLoadFolders').onclick = () => roomAction(async () => {
@@ -2526,6 +3018,21 @@
           workspace.driveFolders = [];
           await refreshDrive();
         });
+        if ($('#roomDirectFileForm')) $('#roomDirectFileForm').onsubmit = e => {
+          e.preventDefault();
+          const form = e.target;
+          const fileInput = form.querySelector('input[type="file"]');
+          if (!fileInput || !fileInput.files || !fileInput.files[0]) return;
+          roomAction(async () => {
+            const up = new FormData();
+            up.append('file', fileInput.files[0]);
+            const key = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
+            await Api.upload(path + '/files', up, { headers: { 'Idempotency-Key': key } });
+            form.reset();
+            showToast('File uploaded', '');
+            await refreshDrive();
+          });
+        };
         if ($('#roomAssistantForm')) $('#roomAssistantForm').onsubmit = async e => {
           e.preventDefault();
           const input = $('#roomAssistantInput');
@@ -2600,46 +3107,7 @@
         return;
       }
       document.querySelectorAll('[data-open-room]').forEach(btn => {
-        btn.onclick = () => roomAction(async () => {
-          const path = '/classrooms/' + btn.dataset.openRoom;
-          const workspace = await Api.get(path);
-          workspace.notices = (await Api.get(path + '/notices')).content;
-          const secParam = workspace.selectedSection ? `?sectionId=${workspace.selectedSection}` : '';
-          const e12Reqs = [
-            Api.get(path + '/routine' + secParam),
-            Api.get(path + '/routine/meta'),
-            Api.get(path + '/feed'),
-            Api.get(path + '/polls'),
-            Api.get(path + '/notifications'),
-            Api.get(path + '/storage/google-drive'),
-            Api.get(path + '/files'),
-            Api.get(path + '/chat/messages?size=50'),
-            Api.get(path + '/chat/online')
-          ];
-          if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
-          const [routineRes, metaRes, feedRes, pollRes, notifRes, driveRes, filesRes, chatRes, onlineRes, teachRes] = await Promise.all(e12Reqs);
-          workspace.routine = routineRes;
-          workspace.routineMeta = metaRes;
-          workspace.feed = feedRes;
-          workspace.polls = pollRes;
-          workspace.notifications = notifRes || [];
-          workspace.driveStatus = driveRes || null;
-          workspace.files = filesRes || [];
-          workspace.chatMessages = (chatRes || []).slice().reverse();
-          workspace.chatOnline = (onlineRes && onlineRes.online) || [];
-          workspace.driveFolders = [];
-          workspace.detachNotice = null;
-          workspace.pendingUploadKey = null;
-          workspace.teaching = teachRes || null;
-          workspace.assistantMessages = [];
-          workspace.assistantLoading = false;
-          workspace.assistantError = '';
-          workspace.assistantClarification = null;
-          workspace.routineSectionId = workspace.routine?.sectionId || workspace.selectedSection || null;
-          state.workspace = workspace;
-          state.error = '';
-          if (window.ChatSocket) window.ChatSocket.openRoom(workspace.room.id);
-        });
+        btn.onclick = () => roomAction(() => openRoomWorkspace(btn.dataset.openRoom));
       });
       if ($('#acceptTeacher')) $('#acceptTeacher').onclick = () => roomAction(async () => {
         const url = new URL(location.href);

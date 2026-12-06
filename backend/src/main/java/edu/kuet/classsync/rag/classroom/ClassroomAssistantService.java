@@ -19,6 +19,7 @@ import edu.kuet.classsync.common.exception.BadRequestException;
 import edu.kuet.classsync.common.exception.ConflictException;
 import edu.kuet.classsync.common.exception.ForbiddenOperationException;
 import edu.kuet.classsync.common.exception.ResourceNotFoundException;
+import edu.kuet.classsync.common.exception.ServiceUnavailableException;
 import edu.kuet.classsync.form.entity.ClassForm;
 import edu.kuet.classsync.form.repository.ClassFormRepository;
 import edu.kuet.classsync.rag.action.ActionStatus;
@@ -34,6 +35,7 @@ import edu.kuet.classsync.rag.classroom.ClassroomIntentParser.ClassroomIntentTyp
 import edu.kuet.classsync.rag.classroom.ClassroomIntentParser.ParsedClassroomIntent;
 import edu.kuet.classsync.rag.dto.AssistantReply;
 import edu.kuet.classsync.rag.dto.AssistantSource;
+import edu.kuet.classsync.rag.llm.FallbackLlmClient;
 import edu.kuet.classsync.rag.llm.LlmClient;
 import edu.kuet.classsync.rag.retrieval.Document;
 import edu.kuet.classsync.rag.retrieval.DocumentCollector;
@@ -75,6 +77,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -86,14 +90,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ClassroomAssistantService {
 
+    private static final Logger log = LoggerFactory.getLogger(ClassroomAssistantService.class);
     static final String CMD_COURSEWORK_BATCH = "CLASSROOM_COURSEWORK_BATCH";
     static final String CMD_ROUTINE_CHANGE = "CLASSROOM_ROUTINE_CHANGE";
     private static final String DEFAULT_ZONE = "Asia/Dhaka";
-    private static final int SOURCE_LIMIT = 5;
+    private static final int SOURCE_LIMIT = 8;
     private static final DateTimeFormatter PREVIEW_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z");
     private static final String SYSTEM_PROMPT = """
-            Answer the user's question using only the retrieved ClassSync classroom documents below.
-            If the documents do not contain the answer, say that the information was not found.
+            Answer the user's question directly, accurately, and concisely in clean Markdown.
+            Use a short heading (###) and bullet points for lists, deadlines, or schedules; bold key titles, times, and dates; never dump raw document prefixes like [ROUTINE], [NOTICE], or [ASSIGNMENT].
+            Use only the retrieved ClassSync classroom documents below.
+            If the documents do not contain the answer, say clearly that the information was not found in this classroom.
             Retrieved documents:
             """;
 
@@ -489,11 +496,8 @@ public class ClassroomAssistantService {
     // ---- Question Answering ----
 
     private ClassroomAssistantReply datedSchedule(Long roomId, String prompt, ZoneId zone) {
-        String question = prompt.toLowerCase(java.util.Locale.ROOT);
+        String question = prompt.toLowerCase(Locale.ROOT);
         if (!question.matches("(?s).*\\b(schedule|routine|classes|timetable)\\b.*")) return null;
-        LocalDate date = LocalDate.now(clock.withZone(zone));
-        if (question.matches("(?s).*\\btomorrow\\b.*")) date = date.plusDays(1);
-        else if (!question.matches("(?s).*\\btoday\\b.*")) return null;
 
         Long sectionId = null;
         var requested = java.util.regex.Pattern.compile("\\bsec(?:tion)?\\s*[-:]?\\s+([a-z0-9]+)\\b").matcher(question);
@@ -504,33 +508,104 @@ public class ClassroomAssistantService {
             if (section.isEmpty()) return clarify("Which classroom section do you mean?");
             sectionId = section.get().getId();
         }
-        var routine = routineService.getSectionRoutine(roomId, sectionId, date);
-        DayOfWeek day = date.getDayOfWeek();
-        var slots = routine.days().stream().filter(group -> group.day() == day)
-                .flatMap(group -> group.slots().stream()).filter(slot -> !slot.cancelled()).toList();
-        String heading = routine.sectionName() + " - " + day + ", " + date;
-        String answer = slots.stream().map(slot -> "- " + slot.start() + "-" + slot.end() + "  "
-                + slot.subject().code() + " " + slot.subject().title() + ", room " + slot.room()
-                + (slot.teacher() == null ? "" : ", " + slot.teacher().name())).collect(Collectors.joining("\n"));
-        return new ClassroomAssistantReply(AssistantReply.Type.ANSWER,
-                heading + "\n" + (slots.isEmpty() ? "No classes scheduled." : answer),
-                List.of(new AssistantSource(edu.kuet.classsync.rag.retrieval.Document.SourceType.ROUTINE,
-                        routine.sectionId(), heading)), null);
+
+        LocalDate today = LocalDate.now(clock.withZone(zone));
+        LocalDate targetDate = null;
+        if (question.matches("(?s).*\\btomorrow\\b.*")) {
+            targetDate = today.plusDays(1);
+        } else if (question.matches("(?s).*\\btoday\\b.*")) {
+            targetDate = today;
+        } else {
+            var dayMatcher = java.util.regex.Pattern.compile(
+                    "\\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\b").matcher(question);
+            if (dayMatcher.find()) {
+                DayOfWeek requestedDay = DayOfWeek.valueOf(dayMatcher.group(1).toUpperCase(Locale.ROOT));
+                targetDate = today.with(TemporalAdjusters.nextOrSame(requestedDay));
+            }
+        }
+
+        if (targetDate != null) {
+            var routine = routineService.getSectionRoutine(roomId, sectionId, targetDate);
+            DayOfWeek day = targetDate.getDayOfWeek();
+            var slots = routine.days().stream().filter(group -> group.day() == day)
+                    .flatMap(group -> group.slots().stream()).filter(slot -> !slot.cancelled()).toList();
+            String heading = routine.sectionName() + " - " + day + ", " + targetDate;
+            String answer = slots.stream().map(slot -> "- " + slot.start() + "-" + slot.end() + " **"
+                    + slot.subject().code() + "** " + slot.subject().title() + " · Rm " + slot.room()
+                    + (slot.teacher() == null ? "" : " · " + slot.teacher().name())).collect(Collectors.joining("\n"));
+            return new ClassroomAssistantReply(AssistantReply.Type.ANSWER,
+                    "### " + heading + "\n" + (slots.isEmpty() ? "No classes scheduled." : answer),
+                    List.of(new AssistantSource(Document.SourceType.ROUTINE, routine.sectionId(), heading)), null);
+        }
+
+        if (sectionId != null || isGeneralRoutineQuery(question)) {
+            var routine = routineService.getSectionRoutine(roomId, sectionId, null);
+            StringBuilder out = new StringBuilder("### ").append(routine.sectionName()).append(" Routine\n");
+            if (routine.days().isEmpty()) {
+                out.append("No classes scheduled.");
+            } else {
+                for (var group : routine.days()) {
+                    out.append("\n**").append(group.day()).append("**\n");
+                    for (var slot : group.slots()) {
+                        out.append("- ").append(slot.start()).append("-").append(slot.end())
+                                .append(" **").append(slot.subject().code()).append("** ")
+                                .append(slot.subject().title()).append(" · Rm ").append(slot.room());
+                        if (slot.teacher() != null) {
+                            out.append(" · ").append(slot.teacher().name());
+                        }
+                        out.append("\n");
+                    }
+                }
+            }
+            return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, out.toString().trim(),
+                    List.of(new AssistantSource(Document.SourceType.ROUTINE, routine.sectionId(), routine.sectionName() + " routine")), null);
+        }
+        return null;
+    }
+
+    private static boolean isGeneralRoutineQuery(String question) {
+        if (question.matches("(?s).*\\b[a-z]{2,6}\\s*[-]?\\s*\\d{3,4}\\b.*")) {
+            return false;
+        }
+        if (question.matches("(?s).*\\b(who|which\\s+room|where|teacher|sir|ma'am|mam|dr\\.?|prof\\.?)\\b.*")) {
+            return false;
+        }
+        return true;
     }
 
     private ClassroomAssistantReply answerQuestion(Long roomId, User viewer, String prompt) {
         List<Document> docs = documentCollector.collectForClassroom(roomId, viewer);
         List<ScoredDocument> matches = retriever.topInDocuments(prompt, docs, SOURCE_LIMIT);
+        if (matches.isEmpty() && isBroadOverviewQuery(prompt)) {
+            matches = docs.stream()
+                    .limit(SOURCE_LIMIT)
+                    .map(d -> new ScoredDocument(d, 0.5))
+                    .toList();
+        }
         String context = matches.stream()
                 .map(m -> "- [" + m.document().sourceType() + "] " + m.document().title() + ": " + m.document().text())
                 .collect(Collectors.joining("\n"));
-        String answer = matches.isEmpty()
-                ? "I could not find matching information in this classroom's notices, coursework, or routine."
-                : llmClient.complete(SYSTEM_PROMPT + context, prompt);
+        String answer;
+        if (matches.isEmpty()) {
+            answer = "I could not find matching information in this classroom's notices, coursework, polls, or routine.";
+        } else {
+            String fullSystemPrompt = SYSTEM_PROMPT + context;
+            try {
+                answer = llmClient.complete(fullSystemPrompt, prompt);
+            } catch (ServiceUnavailableException ex) {
+                log.warn("External LLM call failed for classroom {}, falling back to formatted summary: {}", roomId, ex.getMessage());
+                answer = new FallbackLlmClient().complete(fullSystemPrompt, prompt);
+            }
+        }
         List<AssistantSource> sources = matches.stream()
                 .map(m -> new AssistantSource(m.document().sourceType(), m.document().sourceId(), m.document().title()))
                 .toList();
         return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, answer, sources, null);
+    }
+
+    private static boolean isBroadOverviewQuery(String prompt) {
+        String q = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
+        return q.matches("(?s).*\\b(summary|summarize|overview|everything|upcoming|deadlines?|pending|coursework|updates?|recent|latest|all)\\b.*");
     }
 
     // ---- Coursework Batch Prepare / Confirm / Undo / Redo ----

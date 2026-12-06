@@ -179,7 +179,12 @@ class ClassroomDriveStorageIT {
 
         mvc.perform(get("/api/v1/classrooms/" + r1.roomId() + "/storage/google-drive")
                         .header(HttpHeaders.AUTHORIZATION, r1.studentBearer()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/classrooms/" + r1.roomId() + "/storage/google-drive")
+                        .header(HttpHeaders.AUTHORIZATION, r1.teacherBearer()))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.oauthConfigured").value(true))
+                .andExpect(jsonPath("$.redirectUri").value(containsString("/drive-callback.html")))
                 .andExpect(jsonPath("$.status").value("CONNECTED"))
                 .andExpect(jsonPath("$.folderId").value(f1))
                 .andExpect(content().string(not(containsString("rt-code-cr1"))))
