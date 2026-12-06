@@ -42,6 +42,25 @@ class GeminiLlmAdapterTest {
     }
 
     @Test
+    void complete_skipsThoughtPartsAndJoinsVisibleParts() {
+        RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        GeminiLlmAdapter client = new GeminiLlmAdapter(builder.build(), "test-key", "gemini-test");
+        server.expect(requestTo(ENDPOINT))
+                .andRespond(withSuccess("""
+                        {"candidates":[{"content":{"parts":[
+                          {"text":"internal reasoning","thought":true},
+                          {"text":"### Assignments"},
+                          {"text":"- **Lab 1**: Due Friday"}
+                        ]}}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(client.complete("Context", "List assignments"))
+                .isEqualTo("### Assignments\n- **Lab 1**: Due Friday");
+        server.verify();
+    }
+
+    @Test
     void complete_providerFailureThrowsServiceUnavailable() {
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

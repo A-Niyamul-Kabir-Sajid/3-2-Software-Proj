@@ -337,6 +337,48 @@ class ClassroomFeedAndTeachingIT {
         assertThat(submissionRepository.findByAssignmentIdOrderByCompletedAtAsc(asg1)).isEmpty();
     }
 
+    @Test
+    void crCanCreateAssignmentWithoutSubject_publishAndCreateFormAndPoll() throws Exception {
+        String crBearer = auth.bearer(RoleName.CR);
+        JsonNode room = createClassroom(crBearer, "CrCourseworkRoom-" + shortId());
+        String base = "/api/v1/classrooms/" + room.get("id").asLong();
+
+        String asgJson = mvc.perform(post(base + "/assignments")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"CR Task No Subject\",\"description\":\"Details\",\"sectionIds\":[],\"subjectIds\":[]}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long asgId = json.readTree(asgJson).get("id").asLong();
+
+        mvc.perform(post(base + "/assignments/" + asgId + "/publish")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
+
+        mvc.perform(post(base + "/forms")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"CR Form\",\"url\":\"https://forms.gle/cr-demo\",\"sectionIds\":[],\"subjectIds\":[]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("CR Form"));
+
+        mvc.perform(post(base + "/polls")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"Demo slot?\",\"options\":[\"Morning\",\"Afternoon\"],\"identityMode\":\"ANONYMOUS\",\"resultVisibility\":\"AFTER_VOTE\",\"sectionIds\":[],\"subjectIds\":[]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.question").value("Demo slot?"));
+
+        mvc.perform(post(base + "/notices")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"CR Notice\",\"body\":\"Important update\",\"pinned\":true,\"sectionIds\":[],\"subjectIds\":[]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("CR Notice"))
+                .andExpect(jsonPath("$.pinned").value(true));
+    }
+
     private JsonNode createClassroom(String bearer, String name) throws Exception {
         String body = mvc.perform(post("/api/v1/classrooms")
                         .header(HttpHeaders.AUTHORIZATION, bearer)

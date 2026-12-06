@@ -34,6 +34,7 @@ public final class ClassroomDriveDtos {
     public record DriveStorageStatusResponse(
             Long classroomId,
             boolean oauthConfigured,
+            String redirectUri,
             DriveConnectionStatus status,
             Long ownerUserId,
             String ownerName,

@@ -573,7 +573,7 @@ Configure these in `.env` (for Docker Compose) or your deployment environment (R
 | `STORAGE_TYPE` | Storage factory mode (`local` / `cloud`) | `local` | No |
 | `GOOGLE_DRIVE_CLIENT_ID` | Google OAuth 2.0 client ID for per-classroom Drive storage | *(blank)* | No |
 | `GOOGLE_DRIVE_CLIENT_SECRET` | Google OAuth 2.0 client secret | *(blank)* | No |
-| `GOOGLE_DRIVE_REDIRECT_URI` | OAuth callback URL registered in Google Cloud | `http://localhost:8080/api/v1/classrooms/storage/google-drive/callback` | No |
+| `GOOGLE_DRIVE_REDIRECT_URI` | OAuth callback URL registered in Google Cloud | `http://localhost:3000/drive-callback.html` | No |
 | `GOOGLE_DRIVE_SCOPE` | Google Drive OAuth scope | `https://www.googleapis.com/auth/drive.file` | No |
 | `DRIVE_TOKEN_ENCRYPTION_KEY` | Key used by `TokenEncryptor` (AES-256-GCM) for Drive refresh tokens | `replace-with-random-32-char-secret` | When Drive enabled |
 
