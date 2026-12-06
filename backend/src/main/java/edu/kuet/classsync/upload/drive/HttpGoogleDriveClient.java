@@ -72,20 +72,36 @@ public class HttpGoogleDriveClient implements GoogleDriveClient {
             }
             String accessToken = body.get("access_token").asText();
             String refreshToken = body.hasNonNull("refresh_token") ? body.get("refresh_token").asText() : null;
-            if (refreshToken == null || refreshToken.isBlank()) {
-                throw new BadRequestException(
-                        "Google OAuth did not issue a refresh token; retry consent with prompt=consent.");
-            }
             String scope = body.hasNonNull("scope") ? body.get("scope").asText() : "";
             String email = fetchUserEmail(accessToken);
             return new OAuthTokenResult(refreshToken, accessToken, email, scope);
         } catch (RestClientResponseException ex) {
             if (ex.getStatusCode().value() == 400 || ex.getStatusCode().value() == 401) {
-                throw new BadRequestException("Google OAuth authorization code was rejected or expired");
+                String detail = extractOAuthError(ex.getResponseBodyAsString());
+                throw new BadRequestException(detail.isBlank()
+                        ? "Google OAuth authorization code was rejected or expired"
+                        : "Google OAuth failed: " + detail);
             }
             throw new DriveTransientException("Google OAuth token exchange failed: " + ex.getStatusCode(), ex);
         } catch (RestClientException ex) {
             throw new DriveTransientException("Google OAuth token exchange failed", ex);
+        }
+    }
+
+    private String extractOAuthError(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode node = objectMapper.readTree(rawBody);
+            String err = node.path("error").asText("");
+            String desc = node.path("error_description").asText("");
+            if (!err.isBlank() && !desc.isBlank()) {
+                return err + " (" + desc + ")";
+            }
+            return !desc.isBlank() ? desc : err;
+        } catch (Exception ignored) {
+            return "";
         }
     }
 

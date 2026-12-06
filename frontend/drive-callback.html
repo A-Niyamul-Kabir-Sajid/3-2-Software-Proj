@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect Google Drive · ClassSync</title><link rel="stylesheet" href="css/theme.css"></head>
+<body><main class="view"><h1>Google Drive</h1><p role="status">Completing connection…</p><a class="btn" href="./#classrooms" id="returnLink">Return to classroom</a></main>
+<script src="js/config.js"></script><script src="js/api.js"></script><script>
+(async () => {
+  const status = document.querySelector('[role=status]');
+  const params = new URLSearchParams(location.search);
+  history.replaceState(null, '', location.pathname);
+  try {
+    if (params.get('error')) {
+      sessionStorage.removeItem('classsync.drive.pending');
+      localStorage.removeItem('classsync.drive.pending');
+      throw new Error('Google authorization error: ' + params.get('error'));
+    }
+    const rawPending = sessionStorage.getItem('classsync.drive.pending') || localStorage.getItem('classsync.drive.pending');
+    const pending = rawPending ? JSON.parse(rawPending) : null;
+    if (!pending || !pending.state || pending.state !== params.get('state')) {
+      throw new Error('OAuth state mismatch or missing session. Make sure you start Google Drive connection from the exact same origin (' + location.origin + ') and try again.');
+    }
+    sessionStorage.removeItem('classsync.drive.pending');
+    localStorage.removeItem('classsync.drive.pending');
+    if (!params.get('code')) {
+      throw new Error('Google authorization was cancelled or denied.');
+    }
+    if (!Api.isLoggedIn()) {
+      throw new Error('Your ClassSync login session is not present on ' + location.origin + '. Log in on this address and reconnect Google Drive.');
+    }
+    await Api.post('/classrooms/' + pending.roomId + '/storage/google-drive/callback',
+      { code: params.get('code'), state: pending.state }, { queueable: false });
+    const reopenJson = JSON.stringify({ roomId: pending.roomId, tab: 'files' });
+    sessionStorage.setItem('classsync.reopenRoom', reopenJson);
+    try { localStorage.setItem('classsync.reopenRoom', reopenJson); } catch { /* ignore */ }
+    status.textContent = 'Google Drive connected! Returning to your classroom to select a folder…';
+    setTimeout(() => { location.replace('./#classrooms'); }, 900);
+  } catch (err) {
+    status.textContent = (err && err.message) ? err.message : 'Google Drive connection failed.';
+  }
+})();
+</script></body></html>

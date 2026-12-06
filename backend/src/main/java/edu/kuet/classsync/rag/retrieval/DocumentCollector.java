@@ -3,15 +3,22 @@ package edu.kuet.classsync.rag.retrieval;
 import edu.kuet.classsync.assignment.entity.Assignment;
 import edu.kuet.classsync.assignment.entity.AssignmentStatus;
 import edu.kuet.classsync.assignment.repository.AssignmentRepository;
+import edu.kuet.classsync.classroom.feed.TagFormatter;
 import edu.kuet.classsync.form.entity.ClassForm;
 import edu.kuet.classsync.form.repository.ClassFormRepository;
 import edu.kuet.classsync.notice.entity.Notice;
 import edu.kuet.classsync.notice.repository.NoticeRepository;
+import edu.kuet.classsync.poll.Poll;
+import edu.kuet.classsync.poll.PollOption;
+import edu.kuet.classsync.poll.PollRepository;
+import edu.kuet.classsync.poll.PollStatus;
 import edu.kuet.classsync.rag.retrieval.Document.SourceType;
 import edu.kuet.classsync.routine.entity.RoutineSlot;
 import edu.kuet.classsync.routine.repository.RoutineSlotRepository;
 import edu.kuet.classsync.user.entity.User;
 import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -28,21 +35,26 @@ import org.springframework.transaction.annotation.Transactional;
 public class DocumentCollector {
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DUE_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Dhaka"));
 
     private final NoticeRepository noticeRepository;
     private final AssignmentRepository assignmentRepository;
     private final RoutineSlotRepository routineSlotRepository;
     private final ClassFormRepository formRepository;
+    private final PollRepository pollRepository;
 
     public DocumentCollector(
             NoticeRepository noticeRepository,
             AssignmentRepository assignmentRepository,
             RoutineSlotRepository routineSlotRepository,
-            ClassFormRepository formRepository) {
+            ClassFormRepository formRepository,
+            PollRepository pollRepository) {
         this.noticeRepository = noticeRepository;
         this.assignmentRepository = assignmentRepository;
         this.routineSlotRepository = routineSlotRepository;
         this.formRepository = formRepository;
+        this.pollRepository = pollRepository;
     }
 
     @Transactional(readOnly = true)
@@ -68,8 +80,11 @@ public class DocumentCollector {
         List<Document> documents = new ArrayList<>();
         for (Notice notice : noticeRepository.findByClassroomIdOrderByPinnedDescIdDesc(roomId)) {
             if (!notice.isArchived()) {
-                documents.add(new Document(SourceType.NOTICE, notice.getId(), notice.getTitle(),
-                        normalize(notice.getBody())));
+                String tags = TagFormatter.format(notice.getSections(), notice.getSubjects());
+                String text = joinNonBlank(
+                        normalize(notice.getBody()),
+                        tags.isBlank() ? "" : "Tags: " + tags);
+                documents.add(new Document(SourceType.NOTICE, notice.getId(), notice.getTitle(), text));
             }
         }
         for (Assignment assignment : assignmentRepository.findByClassroomIdOrderByIdDesc(roomId)) {
@@ -83,12 +98,27 @@ public class DocumentCollector {
         }
         for (ClassForm form : formRepository.findByClassroomIdOrderByIdDesc(roomId)) {
             if (!form.isArchived()) {
-                String deadline = form.getDeadline() == null ? "No deadline" : form.getDeadline().toString();
-                String text = String.join(". ", List.of(
+                String deadline = form.getDeadline() == null ? "No deadline" : formatInstant(form.getDeadline());
+                String tags = TagFormatter.format(form.getSections(), form.getSubjects());
+                String text = joinNonBlank(
                         "Form deadline: " + deadline,
+                        tags.isBlank() ? "" : "Tags: " + tags,
                         normalize(form.getDescription()),
-                        normalize(form.getUrl())));
+                        normalize(form.getUrl()));
                 documents.add(new Document(SourceType.NOTICE, form.getId(), "Form: " + form.getTitle(), text));
+            }
+        }
+        for (Poll poll : pollRepository.findByClassroomIdOrderByIdDesc(roomId)) {
+            if (poll.getStatus() != PollStatus.ARCHIVED) {
+                String opts = poll.getOptions().stream()
+                        .map(PollOption::getLabel)
+                        .collect(Collectors.joining(", "));
+                String tags = TagFormatter.format(poll.getSections(), poll.getSubjects());
+                String text = joinNonBlank(
+                        "Poll status: " + poll.getStatus(),
+                        opts.isBlank() ? "" : "Options: " + opts,
+                        tags.isBlank() ? "" : "Tags: " + tags);
+                documents.add(new Document(SourceType.NOTICE, poll.getId(), "Poll: " + poll.getQuestion(), text));
             }
         }
         documents.addAll(classroomRoutineDocuments(routineSlotRepository.findByClassroomIdOrderByDayAscStartTimeAsc(roomId)));
@@ -98,14 +128,18 @@ public class DocumentCollector {
     private static Document classroomAssignmentDocument(Assignment assignment) {
         String subjects = !assignment.getSubjects().isEmpty()
                 ? assignment.getSubjects().stream().map(s -> s.getCode() + " " + s.getTitle()).collect(Collectors.joining(", "))
-                : (assignment.getSubject() == null ? "No subject"
+                : (assignment.getSubject() == null ? ""
                         : assignment.getSubject().getCode() + " " + assignment.getSubject().getTitle());
-        String due = assignment.getDueAt() == null ? "No due date" : assignment.getDueAt().toString();
-        String text = String.join(". ", List.of(
-                subjects,
+        String sections = assignment.getSections().isEmpty()
+                ? "All sections"
+                : assignment.getSections().stream().map(s -> s.getName()).collect(Collectors.joining(", "));
+        String due = assignment.getDueAt() == null ? "No due date" : formatInstant(assignment.getDueAt());
+        String text = joinNonBlank(
+                subjects.isBlank() ? "General assignment" : subjects,
+                "Sections: " + sections,
                 "Due: " + due,
                 normalize(assignment.getDescription()),
-                normalize(assignment.getLink())));
+                normalize(assignment.getLink()));
         return new Document(SourceType.ASSIGNMENT, assignment.getId(), assignment.getTitle(), text);
     }
 
@@ -113,13 +147,23 @@ public class DocumentCollector {
         String subject = assignment.getSubject() == null
                 ? "General"
                 : assignment.getSubject().getCode() + " " + assignment.getSubject().getTitle();
-        String due = assignment.getDueAt() == null ? "No due date" : assignment.getDueAt().toString();
-        String text = String.join(". ", List.of(
+        String due = assignment.getDueAt() == null ? "No due date" : formatInstant(assignment.getDueAt());
+        String text = joinNonBlank(
                 subject,
                 "Due: " + due,
                 normalize(assignment.getDescription()),
-                normalize(assignment.getLink())));
+                normalize(assignment.getLink()));
         return new Document(SourceType.ASSIGNMENT, assignment.getId(), assignment.getTitle(), text);
+    }
+
+    private static String formatInstant(Instant instant) {
+        return DUE_FMT.format(instant) + " (Asia/Dhaka)";
+    }
+
+    private static String joinNonBlank(String... parts) {
+        return java.util.Arrays.stream(parts)
+                .filter(p -> p != null && !p.isBlank())
+                .collect(Collectors.joining(". "));
     }
 
     private static List<Document> classroomRoutineDocuments(List<RoutineSlot> slots) {

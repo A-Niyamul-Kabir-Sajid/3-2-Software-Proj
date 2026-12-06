@@ -1,24 +1,29 @@
 package edu.kuet.classsync.rag.service;
 
+import edu.kuet.classsync.common.exception.ServiceUnavailableException;
 import edu.kuet.classsync.rag.dto.AssistantReply;
 import edu.kuet.classsync.rag.dto.AssistantSource;
 import edu.kuet.classsync.rag.action.AssistantActionService;
 import edu.kuet.classsync.rag.intent.IntentParser;
 import edu.kuet.classsync.rag.intent.IntentType;
+import edu.kuet.classsync.rag.llm.FallbackLlmClient;
 import edu.kuet.classsync.rag.llm.LlmClient;
 import edu.kuet.classsync.rag.retrieval.Retriever;
 import edu.kuet.classsync.rag.retrieval.ScoredDocument;
 import edu.kuet.classsync.user.entity.User;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /** Coordinates retrieval, grounded prompt construction, generation, and source mapping. */
 @Service
 public class RagFacade {
 
+    private static final Logger log = LoggerFactory.getLogger(RagFacade.class);
     private static final int SOURCE_LIMIT = 5;
     private static final String SYSTEM_PROMPT = """
-            Answer the user's question using only the retrieved ClassSync class documents below.
+            Answer the user's question directly and concisely in clean Markdown (use a short heading and bullet points for lists or schedules; never dump raw document prefixes like [ROUTINE] or [NOTICE]). Use only the retrieved ClassSync class documents below.
             If the documents do not contain the answer, say that the information was not found.
             Retrieved documents:
             """;
@@ -51,7 +56,14 @@ public class RagFacade {
                         + match.document().title() + ": "
                         + match.document().text().replaceAll("\\s+", " ").trim())
                 .reduce("", (left, right) -> left.isEmpty() ? right : left + "\n" + right);
-        String answer = llmClient.complete(SYSTEM_PROMPT + context, normalizedPrompt);
+        String fullPrompt = SYSTEM_PROMPT + context;
+        String answer;
+        try {
+            answer = llmClient.complete(fullPrompt, normalizedPrompt);
+        } catch (ServiceUnavailableException ex) {
+            log.warn("External LLM call failed in RagFacade, falling back to formatted summary: {}", ex.getMessage());
+            answer = new FallbackLlmClient().complete(fullPrompt, normalizedPrompt);
+        }
         List<AssistantSource> sources = matches.stream()
                 .map(match -> new AssistantSource(
                         match.document().sourceType(),
