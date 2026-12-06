@@ -290,37 +290,36 @@ public class ClassroomDemoSeeder {
             Classroom room, ClassSection secA, ClassSection secB,
             User cr, User cr2, User waliulSir, User nabilSir, User shawonSir,
             Map<String, Subject> subjects) {
-        List<Notice> existing = notices.findByClassroomIdOrderByPinnedDescIdDesc(room.getId());
-        if (!existing.isEmpty()) {
-            return existing;
+        Map<String, Notice> byTitle = new java.util.LinkedHashMap<>();
+        for (Notice n : notices.findByClassroomIdOrderByPinnedDescIdDesc(room.getId())) {
+            byTitle.putIfAbsent(n.getTitle().trim().toLowerCase(java.util.Locale.ROOT), n);
         }
-        List<Notice> batch = List.of(
-                taggedNotice(room, cr,
-                        "CT-2 Schedule: CSE 3209 Artificial Intelligence",
-                        "Class Test 2 covers informed search (A*, IDA*), adversarial search (Alpha-Beta), and CSPs. Held on Tuesday at 10:40 AM in B-306 (SEC - A) and 08:00 AM in B-306 (SEC - B).",
-                        true, List.of(secA, secB), List.of(subjects.get("CSE 3209"))),
-                taggedNotice(room, shawonSir,
-                        "CSE 3220 Final Project Demo & Viva Schedule",
-                        "Each 3-member group gets 15 minutes (10-min live walkthrough + 5-min Q&A) in CSE-103. Make sure CI is green, Docker Compose builds cleanly, and demo credentials are tested beforehand.",
-                        true, List.of(secA, secB), List.of(subjects.get("CSE 3220"))),
-                taggedNotice(room, nabilSir,
-                        "Software Engineering Case Study Rubric & Pattern Guidelines",
-                        "Document at least 6 GoF/architectural patterns with concrete class references, sequence diagrams, and trade-off analysis in your SRS report.",
-                        false, List.of(secA, secB), List.of(subjects.get("CSE 3219"))),
-                taggedNotice(room, waliulSir,
-                        "AI Lab Workstation Allocation & Notebook Rules (SEC - A)",
-                        "SEC - A groups 1–8 are assigned workstations WS-01 to WS-16 in CSE-305. Push your reproducible Jupyter notebooks before Sunday 8:00 AM.",
-                        false, List.of(secA), List.of(subjects.get("CSE 3210"))),
-                taggedNotice(room, cr2,
-                        "Mobile Computing Lab Room & Emulator Setup (SEC - B)",
-                        "SEC - B students should install Android SDK API 34 and bring USB cables for Sunday morning CSE 3218 lab in CSE-103.",
-                        false, List.of(secB), List.of(subjects.get("CSE 3217"), subjects.get("CSE 3218"))),
-                taggedNotice(room, cr,
-                        "Mid-Term Attendance Summary & Seminar Abstract Reminder",
-                        "Attendance sheets up to Week 8 have been verified. Please submit your CSE 3230 technical seminar abstract before next Thursday afternoon.",
-                        false, List.of(), List.of(subjects.get("CSE 3230")))
-        );
-        return notices.saveAll(batch);
+        List<Notice> result = new ArrayList<>();
+        result.add(ensureNotice(byTitle, room, cr,
+                "CT-2 Schedule: CSE 3209 Artificial Intelligence",
+                "Class Test 2 covers informed search (A*, IDA*), adversarial search (Alpha-Beta), and CSPs. Held on Tuesday at 10:40 AM in B-306 (SEC - A) and 08:00 AM in B-306 (SEC - B).",
+                true, List.of(secA, secB), List.of(subjects.get("CSE 3209"))));
+        result.add(ensureNotice(byTitle, room, shawonSir,
+                "CSE 3220 Final Project Demo & Viva Schedule",
+                "Each 3-member group gets 15 minutes (10-min live walkthrough + 5-min Q&A) in CSE-103. Make sure CI is green, Docker Compose builds cleanly, and demo credentials are tested beforehand.",
+                true, List.of(secA, secB), List.of(subjects.get("CSE 3220"))));
+        result.add(ensureNotice(byTitle, room, nabilSir,
+                "Software Engineering Case Study Rubric & Pattern Guidelines",
+                "Document at least 6 GoF/architectural patterns with concrete class references, sequence diagrams, and trade-off analysis in your SRS report.",
+                false, List.of(secA, secB), List.of(subjects.get("CSE 3219"))));
+        result.add(ensureNotice(byTitle, room, waliulSir,
+                "AI Lab Workstation Allocation & Notebook Rules (SEC - A)",
+                "SEC - A groups 1–8 are assigned workstations WS-01 to WS-16 in CSE-305. Push your reproducible Jupyter notebooks before Sunday 8:00 AM.",
+                false, List.of(secA), List.of(subjects.get("CSE 3210"))));
+        result.add(ensureNotice(byTitle, room, cr2,
+                "Mobile Computing Lab Room & Emulator Setup (SEC - B)",
+                "SEC - B students should install Android SDK API 34 and bring USB cables for Sunday morning CSE 3218 lab in CSE-103.",
+                false, List.of(secB), List.of(subjects.get("CSE 3217"), subjects.get("CSE 3218"))));
+        result.add(ensureNotice(byTitle, room, cr,
+                "Mid-Term Attendance Summary & Seminar Abstract Reminder",
+                "Attendance sheets up to Week 8 have been verified. Please submit your CSE 3230 technical seminar abstract before next Thursday afternoon.",
+                false, List.of(), List.of(subjects.get("CSE 3230"))));
+        return result;
     }
 
     private List<Assignment> seedClassroomAssignmentsAndDiscussions(
@@ -328,12 +327,12 @@ public class ClassroomDemoSeeder {
             User cr, User cr2, User waliulSir, User nabilSir, User shawonSir,
             User student1, User alif, User sulaiman, User rusho,
             Map<String, Subject> subjects, Instant now) {
-        List<Assignment> existing = assignments.findByClassroomIdOrderByIdDesc(room.getId());
-        if (!existing.isEmpty()) {
-            return existing;
+        Map<String, Assignment> byTitle = new java.util.LinkedHashMap<>();
+        for (Assignment a : assignments.findByClassroomIdOrderByIdDesc(room.getId())) {
+            byTitle.putIfAbsent(a.getTitle().trim().toLowerCase(java.util.Locale.ROOT), a);
         }
 
-        Assignment asg1 = saveTaggedAssignment(room, waliulSir,
+        Assignment asg1 = ensureAssignment(byTitle, room, waliulSir,
                 "A* Search & Minimax Game Tree Lab",
                 "Implement A* with Manhattan & Euclidean heuristics plus Alpha-Beta pruning on a 6x6 board. Include runtime benchmarks and state-space plots.",
                 now.plus(2, ChronoUnit.DAYS),
@@ -342,7 +341,7 @@ public class ClassroomDemoSeeder {
                 List.of(secA, secB),
                 List.of(subjects.get("CSE 3209"), subjects.get("CSE 3210")));
 
-        Assignment asg2 = saveTaggedAssignment(room, shawonSir,
+        Assignment asg2 = ensureAssignment(byTitle, room, shawonSir,
                 "CSE 3220 Sprint-3 Architecture & CI Verification",
                 "Deliver full REST + WebSocket demo, green Maven test suite, Docker Compose health check, and live deployment verification notes.",
                 now.plus(4, ChronoUnit.DAYS),
@@ -351,7 +350,7 @@ public class ClassroomDemoSeeder {
                 List.of(),
                 List.of(subjects.get("CSE 3220")));
 
-        Assignment asg3 = saveTaggedAssignment(room, nabilSir,
+        Assignment asg3 = ensureAssignment(byTitle, room, nabilSir,
                 "SRS & Design Patterns Case Study Report",
                 "Prepare a structured IEEE-style SRS and map every implemented design pattern to its exact package, interfaces, and test cases.",
                 now.plus(6, ChronoUnit.DAYS),
@@ -360,7 +359,7 @@ public class ClassroomDemoSeeder {
                 List.of(secA, secB),
                 List.of(subjects.get("CSE 3219")));
 
-        Assignment asg4 = saveTaggedAssignment(room, cr2,
+        Assignment asg4 = ensureAssignment(byTitle, room, cr2,
                 "Mobile Computing Wireless Handover Notes",
                 "Compile a 2-page comparative summary of hard vs soft handover and 5G NR mobility procedures for class review.",
                 now.plus(9, ChronoUnit.DAYS),
@@ -369,7 +368,7 @@ public class ClassroomDemoSeeder {
                 List.of(),
                 List.of(subjects.get("CSE 3217")));
 
-        Assignment asg5 = saveTaggedAssignment(room, waliulSir,
+        Assignment asg5 = ensureAssignment(byTitle, room, waliulSir,
                 "Prolog Knowledge Base & Resolution Lab (SEC - A)",
                 "Encode a university prerequisite solver in SWI-Prolog and demonstrate unification traces for recursive queries.",
                 now.plus(12, ChronoUnit.DAYS),
@@ -378,7 +377,7 @@ public class ClassroomDemoSeeder {
                 List.of(secA),
                 List.of(subjects.get("CSE 3210")));
 
-        Assignment asg6Closed = saveTaggedAssignment(room, nabilSir,
+        Assignment asg6Closed = ensureAssignment(byTitle, room, nabilSir,
                 "Lab 1: Git Branching & PR Code Review Exercise",
                 "Completed Week-3 warmup: feature branches, PR review comments, squash merge, and CI checks.",
                 now.minus(5, ChronoUnit.DAYS),
@@ -387,7 +386,7 @@ public class ClassroomDemoSeeder {
                 List.of(),
                 List.of(subjects.get("CSE 3219")));
 
-        Assignment asg7Draft = saveTaggedAssignment(room, shawonSir,
+        Assignment asg7Draft = ensureAssignment(byTitle, room, shawonSir,
                 "Final Deployment & Observability Checklist (Draft)",
                 "Instructor draft ready to publish during final viva week — covers Grafana panels, Prometheus alerts, and backup steps.",
                 now.plus(15, ChronoUnit.DAYS),
@@ -396,7 +395,7 @@ public class ClassroomDemoSeeder {
                 List.of(),
                 List.of(subjects.get("CSE 3220")));
 
-        Assignment asg8Draft = saveTaggedAssignment(room, waliulSir,
+        Assignment asg8Draft = ensureAssignment(byTitle, room, waliulSir,
                 "Bayesian Networks Bonus Problem Set (Draft)",
                 "Optional bonus exercises on variable elimination and conditional independence for SEC - B.",
                 now.plus(18, ChronoUnit.DAYS),
@@ -406,64 +405,68 @@ public class ClassroomDemoSeeder {
                 List.of(subjects.get("CSE 3209")));
 
         // Diverse completions so every student and both CRs have Completed and Not Completed items
-        submissions.saveAll(List.of(
-                new Submission(asg1, alif, now.minus(18, ChronoUnit.HOURS)),
-                new Submission(asg1, student1, now.minus(12, ChronoUnit.HOURS)),
-                new Submission(asg1, cr2, now.minus(11, ChronoUnit.HOURS)),
-                new Submission(asg2, sulaiman, now.minus(20, ChronoUnit.HOURS)),
-                new Submission(asg2, student1, now.minus(10, ChronoUnit.HOURS)),
-                new Submission(asg3, rusho, now.minus(16, ChronoUnit.HOURS)),
-                new Submission(asg4, cr, now.minus(8, ChronoUnit.HOURS)),
-                new Submission(asg6Closed, alif, now.minus(6, ChronoUnit.DAYS)),
-                new Submission(asg6Closed, sulaiman, now.minus(6, ChronoUnit.DAYS)),
-                new Submission(asg6Closed, rusho, now.minus(6, ChronoUnit.DAYS)),
-                new Submission(asg6Closed, student1, now.minus(6, ChronoUnit.DAYS)),
-                new Submission(asg6Closed, cr, now.minus(6, ChronoUnit.DAYS)),
-                new Submission(asg6Closed, cr2, now.minus(6, ChronoUnit.DAYS))
-        ));
+        ensureSubmission(asg1, alif, now.minus(18, ChronoUnit.HOURS));
+        ensureSubmission(asg1, student1, now.minus(12, ChronoUnit.HOURS));
+        ensureSubmission(asg1, cr2, now.minus(11, ChronoUnit.HOURS));
+        ensureSubmission(asg2, sulaiman, now.minus(20, ChronoUnit.HOURS));
+        ensureSubmission(asg2, student1, now.minus(10, ChronoUnit.HOURS));
+        ensureSubmission(asg3, rusho, now.minus(16, ChronoUnit.HOURS));
+        ensureSubmission(asg4, cr, now.minus(8, ChronoUnit.HOURS));
+        ensureSubmission(asg6Closed, alif, now.minus(6, ChronoUnit.DAYS));
+        ensureSubmission(asg6Closed, sulaiman, now.minus(6, ChronoUnit.DAYS));
+        ensureSubmission(asg6Closed, rusho, now.minus(6, ChronoUnit.DAYS));
+        ensureSubmission(asg6Closed, student1, now.minus(6, ChronoUnit.DAYS));
+        ensureSubmission(asg6Closed, cr, now.minus(6, ChronoUnit.DAYS));
+        ensureSubmission(asg6Closed, cr2, now.minus(6, ChronoUnit.DAYS));
 
-        // Threaded public & private discussions so teachers and every student have rich conversations
-        Comment c1 = comments.save(new Comment(room, asg1, null, alif,
-                "Sir, should our A* benchmark compare expanded nodes across random 8-puzzle and 15-puzzle boards?",
-                CommentVisibility.PUBLIC, List.of()));
-        comments.save(new Comment(room, asg1, c1, waliulSir,
-                "Yes, include at least 20 random solvable boards and report both mean expanded nodes and runtime in ms.",
-                CommentVisibility.PUBLIC, List.of()));
+        // Threaded public & private discussions (seeded once per assignment)
+        if (comments.findByClassroomIdAndAssignmentIdOrderByCreatedAtAscIdAsc(room.getId(), asg1.getId()).isEmpty()) {
+            Comment c1 = comments.save(new Comment(room, asg1, null, alif,
+                    "Sir, should our A* benchmark compare expanded nodes across random 8-puzzle and 15-puzzle boards?",
+                    CommentVisibility.PUBLIC, List.of()));
+            comments.save(new Comment(room, asg1, c1, waliulSir,
+                    "Yes, include at least 20 random solvable boards and report both mean expanded nodes and runtime in ms.",
+                    CommentVisibility.PUBLIC, List.of()));
 
-        Comment c1Priv = comments.save(new Comment(room, asg1, null, sulaiman,
-                "Sir, I had a brief medical leave on Monday — may I submit the SEC - B benchmark table 12 hours after the lab?",
-                CommentVisibility.PRIVATE, List.of(sulaiman, waliulSir)));
-        comments.save(new Comment(room, asg1, c1Priv, waliulSir,
-                "Approved, Sulaiman. Submit by tomorrow evening and attach your lab partner's roll number in the header.",
-                CommentVisibility.PRIVATE, List.of(sulaiman, waliulSir)));
+            Comment c1Priv = comments.save(new Comment(room, asg1, null, sulaiman,
+                    "Sir, I had a brief medical leave on Monday — may I submit the SEC - B benchmark table 12 hours after the lab?",
+                    CommentVisibility.PRIVATE, List.of(sulaiman, waliulSir)));
+            comments.save(new Comment(room, asg1, c1Priv, waliulSir,
+                    "Approved, Sulaiman. Submit by tomorrow evening and attach your lab partner's roll number in the header.",
+                    CommentVisibility.PRIVATE, List.of(sulaiman, waliulSir)));
+        }
 
-        Comment c2 = comments.save(new Comment(room, asg2, null, cr,
-                "Reminder: push your latest commits before Monday 2:00 PM so Shawon Sir can review the CI run live.",
-                CommentVisibility.PUBLIC, List.of()));
-        comments.save(new Comment(room, asg2, c2, rusho,
-                "Thanks! Our Docker Compose build and integration tests are all passing on the demo branch.",
-                CommentVisibility.PUBLIC, List.of()));
+        if (comments.findByClassroomIdAndAssignmentIdOrderByCreatedAtAscIdAsc(room.getId(), asg2.getId()).isEmpty()) {
+            Comment c2 = comments.save(new Comment(room, asg2, null, cr,
+                    "Reminder: push your latest commits before Monday 2:00 PM so Shawon Sir can review the CI run live.",
+                    CommentVisibility.PUBLIC, List.of()));
+            comments.save(new Comment(room, asg2, c2, rusho,
+                    "Thanks! Our Docker Compose build and integration tests are all passing on the demo branch.",
+                    CommentVisibility.PUBLIC, List.of()));
 
-        Comment c2PrivRusho = comments.save(new Comment(room, asg2, null, rusho,
-                "Sir, can our group demonstrate the Google Drive OAuth flow alongside local fallback during the 15-minute slot?",
-                CommentVisibility.PRIVATE, List.of(rusho, shawonSir)));
-        comments.save(new Comment(room, asg2, c2PrivRusho, shawonSir,
-                "Yes, Rusho — keep the storage walkthrough to 2 minutes so you still have time for AI assistant and chat.",
-                CommentVisibility.PRIVATE, List.of(rusho, shawonSir)));
+            Comment c2PrivRusho = comments.save(new Comment(room, asg2, null, rusho,
+                    "Sir, can our group demonstrate the Google Drive OAuth flow alongside local fallback during the 15-minute slot?",
+                    CommentVisibility.PRIVATE, List.of(rusho, shawonSir)));
+            comments.save(new Comment(room, asg2, c2PrivRusho, shawonSir,
+                    "Yes, Rusho — keep the storage walkthrough to 2 minutes so you still have time for AI assistant and chat.",
+                    CommentVisibility.PRIVATE, List.of(rusho, shawonSir)));
 
-        comments.save(new Comment(room, asg2, null, alif,
-                "Sir, we added Prometheus metrics in our compose stack — should we include screenshots in the sprint report?",
-                CommentVisibility.PRIVATE, List.of(alif, shawonSir)));
+            comments.save(new Comment(room, asg2, null, alif,
+                    "Sir, we added Prometheus metrics in our compose stack — should we include screenshots in the sprint report?",
+                    CommentVisibility.PRIVATE, List.of(alif, shawonSir)));
+        }
 
-        comments.save(new Comment(room, asg3, null, student1,
-                "Should sequence diagrams cover both the WebSocket chat flow and the AI confirmation workflow?",
-                CommentVisibility.PUBLIC, List.of()));
-        Comment c3PrivAlif = comments.save(new Comment(room, asg3, null, alif,
-                "Sir, would you like our SRS Appendix to include the full OpenAPI endpoint table or just the core endpoints?",
-                CommentVisibility.PRIVATE, List.of(alif, nabilSir)));
-        comments.save(new Comment(room, asg3, c3PrivAlif, nabilSir,
-                "Include the core grouped endpoint table and link to the full API.md in your GitHub repository.",
-                CommentVisibility.PRIVATE, List.of(alif, nabilSir)));
+        if (comments.findByClassroomIdAndAssignmentIdOrderByCreatedAtAscIdAsc(room.getId(), asg3.getId()).isEmpty()) {
+            comments.save(new Comment(room, asg3, null, student1,
+                    "Should sequence diagrams cover both the WebSocket chat flow and the AI confirmation workflow?",
+                    CommentVisibility.PUBLIC, List.of()));
+            Comment c3PrivAlif = comments.save(new Comment(room, asg3, null, alif,
+                    "Sir, would you like our SRS Appendix to include the full OpenAPI endpoint table or just the core endpoints?",
+                    CommentVisibility.PRIVATE, List.of(alif, nabilSir)));
+            comments.save(new Comment(room, asg3, c3PrivAlif, nabilSir,
+                    "Include the core grouped endpoint table and link to the full API.md in your GitHub repository.",
+                    CommentVisibility.PRIVATE, List.of(alif, nabilSir)));
+        }
 
         return List.of(asg1, asg2, asg3, asg4, asg5, asg6Closed, asg7Draft, asg8Draft);
     }
@@ -473,59 +476,57 @@ public class ClassroomDemoSeeder {
             User cr, User cr2, User waliulSir, User nabilSir, User shawonSir,
             User student1, User alif, User sulaiman, User rusho,
             Map<String, Subject> subjects, Instant now) {
-        List<ClassForm> existing = forms.findByClassroomIdOrderByIdDesc(room.getId());
-        if (!existing.isEmpty()) {
-            return existing;
+        Map<String, ClassForm> byTitle = new java.util.LinkedHashMap<>();
+        for (ClassForm f : forms.findByClassroomIdOrderByIdDesc(room.getId())) {
+            byTitle.putIfAbsent(f.getTitle().trim().toLowerCase(java.util.Locale.ROOT), f);
         }
 
-        ClassForm f1 = saveTaggedForm(room, cr,
+        ClassForm f1 = ensureForm(byTitle, room, cr,
                 "CSE 3220 Final Presentation Slot Registration",
                 "Pick your 3-member group's preferred 15-minute live presentation slot for next week.",
                 "https://forms.demo.classsync.kuet.edu/cse3220-presentation-slots",
                 now.plus(3, ChronoUnit.DAYS),
                 List.of(), List.of(subjects.get("CSE 3220")));
 
-        ClassForm f2 = saveTaggedForm(room, waliulSir,
+        ClassForm f2 = ensureForm(byTitle, room, waliulSir,
                 "AI Lab Dataset & Partner Selection Form",
                 "Register your 2-person lab pair and preferred dataset for the CSE 3210 mini-project.",
                 "https://forms.demo.classsync.kuet.edu/cse3210-dataset-selection",
                 now.plus(5, ChronoUnit.DAYS),
                 List.of(secA, secB), List.of(subjects.get("CSE 3210")));
 
-        ClassForm f3 = saveTaggedForm(room, nabilSir,
+        ClassForm f3 = ensureForm(byTitle, room, nabilSir,
                 "Mid-Term Course Feedback & Revision Topics",
                 "Share which software engineering topics you want covered in the pre-final revision lecture.",
                 "https://forms.demo.classsync.kuet.edu/cse3219-midterm-feedback",
                 now.plus(7, ChronoUnit.DAYS),
                 List.of(), List.of(subjects.get("CSE 3219")));
 
-        ClassForm f4 = saveTaggedForm(room, shawonSir,
+        ClassForm f4 = ensureForm(byTitle, room, shawonSir,
                 "SEC - B Lab Makeup Attendance Confirmation",
                 "Confirm attendance if your team needs the extra Thursday makeup lab session in CSE-103.",
                 "https://forms.demo.classsync.kuet.edu/cse3220-secb-makeup",
                 now.plus(11, ChronoUnit.DAYS),
                 List.of(secB), List.of(subjects.get("CSE 3220")));
 
-        ClassForm f5 = saveTaggedForm(room, cr2,
+        ClassForm f5 = ensureForm(byTitle, room, cr2,
                 "Industrial Tour & Technical Seminar Registration",
                 "Enter your student roll, emergency contact, and T-shirt size for the 3-2 departmental seminar.",
                 "https://forms.demo.classsync.kuet.edu/cse3230-seminar-registration",
                 now.plus(14, ChronoUnit.DAYS),
                 List.of(), List.of(subjects.get("CSE 3230")));
 
-        formResponses.saveAll(List.of(
-                new FormResponse(f1, alif, now.minus(24, ChronoUnit.HOURS)),
-                new FormResponse(f1, sulaiman, now.minus(20, ChronoUnit.HOURS)),
-                new FormResponse(f1, student1, now.minus(15, ChronoUnit.HOURS)),
-                new FormResponse(f1, cr2, now.minus(14, ChronoUnit.HOURS)),
-                new FormResponse(f2, sulaiman, now.minus(18, ChronoUnit.HOURS)),
-                new FormResponse(f2, rusho, now.minus(12, ChronoUnit.HOURS)),
-                new FormResponse(f2, cr, now.minus(9, ChronoUnit.HOURS)),
-                new FormResponse(f3, alif, now.minus(10, ChronoUnit.HOURS)),
-                new FormResponse(f3, cr2, now.minus(8, ChronoUnit.HOURS)),
-                new FormResponse(f4, rusho, now.minus(6, ChronoUnit.HOURS)),
-                new FormResponse(f5, cr, now.minus(4, ChronoUnit.HOURS))
-        ));
+        ensureFormResponse(f1, alif, now.minus(24, ChronoUnit.HOURS));
+        ensureFormResponse(f1, sulaiman, now.minus(20, ChronoUnit.HOURS));
+        ensureFormResponse(f1, student1, now.minus(15, ChronoUnit.HOURS));
+        ensureFormResponse(f1, cr2, now.minus(14, ChronoUnit.HOURS));
+        ensureFormResponse(f2, sulaiman, now.minus(18, ChronoUnit.HOURS));
+        ensureFormResponse(f2, rusho, now.minus(12, ChronoUnit.HOURS));
+        ensureFormResponse(f2, cr, now.minus(9, ChronoUnit.HOURS));
+        ensureFormResponse(f3, alif, now.minus(10, ChronoUnit.HOURS));
+        ensureFormResponse(f3, cr2, now.minus(8, ChronoUnit.HOURS));
+        ensureFormResponse(f4, rusho, now.minus(6, ChronoUnit.HOURS));
+        ensureFormResponse(f5, cr, now.minus(4, ChronoUnit.HOURS));
 
         return List.of(f1, f2, f3, f4, f5);
     }
@@ -535,48 +536,49 @@ public class ClassroomDemoSeeder {
             User cr, User waliulSir, User nabilSir, User shawonSir,
             User student1, User alif, User sulaiman, User rusho,
             Map<String, Subject> subjects, Instant now) {
-        if (!polls.findByClassroomIdOrderByIdDesc(room.getId()).isEmpty()) {
-            return;
+        Map<String, Poll> byQuestion = new java.util.LinkedHashMap<>();
+        for (Poll p : polls.findByClassroomIdOrderByIdDesc(room.getId())) {
+            byQuestion.putIfAbsent(p.getQuestion().trim().toLowerCase(java.util.Locale.ROOT), p);
         }
 
         // 1. Open anonymous poll (after-vote totals) — Alif & Rusho can still vote live
-        Poll p1 = savePoll(room, cr,
+        Poll p1 = ensurePoll(byQuestion, room, cr,
                 "Preferred extra review slot for CSE 3209 CT-2?",
                 PollIdentityMode.ANONYMOUS, PollResultVisibility.AFTER_VOTE, PollStatus.OPEN,
                 List.of(secA, secB), List.of(subjects.get("CSE 3209")),
                 List.of("Sunday 4:00 PM (B-306)", "Monday 5:00 PM (Online)", "Wednesday 3:30 PM (B-306)"));
-        castVote(p1, p1.getOptions().get(0), student1, now.minus(14, ChronoUnit.HOURS));
-        castVote(p1, p1.getOptions().get(1), sulaiman, now.minus(10, ChronoUnit.HOURS));
+        castVoteIfAbsent(p1, p1.getOptions().get(0), student1, now.minus(14, ChronoUnit.HOURS));
+        castVoteIfAbsent(p1, p1.getOptions().get(1), sulaiman, now.minus(10, ChronoUnit.HOURS));
 
         // 2. Open named poll (after-vote totals) — Rusho can still vote live
-        Poll p2 = savePoll(room, shawonSir,
+        Poll p2 = ensurePoll(byQuestion, room, shawonSir,
                 "Which hosting stack is your CSE 3220 project team presenting on?",
                 PollIdentityMode.NAMED, PollResultVisibility.AFTER_VOTE, PollStatus.OPEN,
                 List.of(), List.of(subjects.get("CSE 3220")),
                 List.of("Render + Docker", "Railway + Docker", "Local Docker Compose"));
-        castVote(p2, p2.getOptions().get(0), alif, now.minus(12, ChronoUnit.HOURS));
-        castVote(p2, p2.getOptions().get(0), sulaiman, now.minus(11, ChronoUnit.HOURS));
-        castVote(p2, p2.getOptions().get(1), student1, now.minus(9, ChronoUnit.HOURS));
+        castVoteIfAbsent(p2, p2.getOptions().get(0), alif, now.minus(12, ChronoUnit.HOURS));
+        castVoteIfAbsent(p2, p2.getOptions().get(0), sulaiman, now.minus(11, ChronoUnit.HOURS));
+        castVoteIfAbsent(p2, p2.getOptions().get(1), student1, now.minus(9, ChronoUnit.HOURS));
 
         // 3. Open anonymous poll (results hidden until closed)
-        Poll p3 = savePoll(room, nabilSir,
+        Poll p3 = ensurePoll(byQuestion, room, nabilSir,
                 "Should CT-3 include short design pattern refactoring snippets?",
                 PollIdentityMode.ANONYMOUS, PollResultVisibility.AFTER_CLOSE, PollStatus.OPEN,
                 List.of(secA, secB), List.of(subjects.get("CSE 3219")),
                 List.of("Yes, short Java snippets", "UML diagrams & theory only"));
-        castVote(p3, p3.getOptions().get(0), alif, now.minus(7, ChronoUnit.HOURS));
-        castVote(p3, p3.getOptions().get(1), rusho, now.minus(5, ChronoUnit.HOURS));
+        castVoteIfAbsent(p3, p3.getOptions().get(0), alif, now.minus(7, ChronoUnit.HOURS));
+        castVoteIfAbsent(p3, p3.getOptions().get(1), rusho, now.minus(5, ChronoUnit.HOURS));
 
         // 4. Closed named poll (shows completed poll history & voter breakdown)
-        Poll p4 = savePoll(room, waliulSir,
+        Poll p4 = ensurePoll(byQuestion, room, waliulSir,
                 "Preferred AI Lab final evaluation format?",
                 PollIdentityMode.NAMED, PollResultVisibility.AFTER_CLOSE, PollStatus.CLOSED,
                 List.of(secA, secB), List.of(subjects.get("CSE 3210")),
                 List.of("Live notebook viva", "Timed lab coding test"));
-        castVote(p4, p4.getOptions().get(0), alif, now.minus(4, ChronoUnit.DAYS));
-        castVote(p4, p4.getOptions().get(0), sulaiman, now.minus(4, ChronoUnit.DAYS));
-        castVote(p4, p4.getOptions().get(0), rusho, now.minus(4, ChronoUnit.DAYS));
-        castVote(p4, p4.getOptions().get(1), student1, now.minus(4, ChronoUnit.DAYS));
+        castVoteIfAbsent(p4, p4.getOptions().get(0), alif, now.minus(4, ChronoUnit.DAYS));
+        castVoteIfAbsent(p4, p4.getOptions().get(0), sulaiman, now.minus(4, ChronoUnit.DAYS));
+        castVoteIfAbsent(p4, p4.getOptions().get(0), rusho, now.minus(4, ChronoUnit.DAYS));
+        castVoteIfAbsent(p4, p4.getOptions().get(1), student1, now.minus(4, ChronoUnit.DAYS));
     }
 
     private void seedPostReferences(
@@ -597,45 +599,39 @@ public class ClassroomDemoSeeder {
     private void seedClassroomChat(
             Classroom room, User cr, User cr2, User waliulSir, User nabilSir, User shawonSir,
             User student1, User alif, User sulaiman, User rusho) {
-        if (!chatMessages.findRoomNewestBefore(room.getId(), null, PageRequest.of(0, 1)).isEmpty()) {
-            return;
-        }
-        List<ChatMessage> msgs = List.of(
-                new ChatMessage(room, cr,
-                        "Welcome everyone! Week 8 notices, assignments, and updated SEC - A / SEC - B timetables are all live in ClassSync.",
-                        "demo-chat-1"),
-                new ChatMessage(room, cr2,
-                        "SEC - B students: I posted the Mobile Computing emulator setup notice and seminar registration form.",
-                        "demo-chat-1b"),
-                new ChatMessage(room, waliulSir,
-                        "For Tuesday's CSE 3209 CT-2, make sure you practice alpha-beta pruning trace trees from the lab guide.",
-                        "demo-chat-2"),
-                new ChatMessage(room, alif,
-                        "Thanks Sir! I finished the A* benchmark assignment — quick question posted in its discussion thread.",
-                        "demo-chat-3"),
-                new ChatMessage(room, sulaiman,
-                        "SEC - B folks: don't forget to fill out the AI Lab partner selection form before the deadline.",
-                        "demo-chat-4"),
-                new ChatMessage(room, shawonSir,
-                        "Monday's SEC - A CSE 3220 lab has been shifted to seminar room CSE-306 for the Sprint-3 live demo.",
-                        "demo-chat-5"),
-                new ChatMessage(room, rusho,
-                        "Noted Sir! Our team just verified Docker Compose and submitted the SRS case study report.",
-                        "demo-chat-6"),
-                new ChatMessage(room, nabilSir,
-                        "Great progress teams. Please check the new case study rubric under Notices before finalizing your PDFs.",
-                        "demo-chat-7"),
-                new ChatMessage(room, student1,
-                        "Voted on the CT-2 review poll — Sunday 4:00 PM works best for SEC - A!",
-                        "demo-chat-8"),
-                new ChatMessage(room, cr,
-                        "Also remember to vote on Shawon Sir's hosting stack poll and register your presentation slot in Forms.",
-                        "demo-chat-9"),
-                new ChatMessage(room, alif,
-                        "Just registered our group slot! Good luck everyone for CT-2 and the viva.",
-                        "demo-chat-10")
-        );
-        chatMessages.saveAll(msgs);
+        ensureChatMessage(room, cr,
+                "Welcome everyone! Week 8 notices, assignments, and updated SEC - A / SEC - B timetables are all live in ClassSync.",
+                "demo-chat-1");
+        ensureChatMessage(room, cr2,
+                "SEC - B students: I posted the Mobile Computing emulator setup notice and seminar registration form.",
+                "demo-chat-1b");
+        ensureChatMessage(room, waliulSir,
+                "For Tuesday's CSE 3209 CT-2, make sure you practice alpha-beta pruning trace trees from the lab guide.",
+                "demo-chat-2");
+        ensureChatMessage(room, alif,
+                "Thanks Sir! I finished the A* benchmark assignment — quick question posted in its discussion thread.",
+                "demo-chat-3");
+        ensureChatMessage(room, sulaiman,
+                "SEC - B folks: don't forget to fill out the AI Lab partner selection form before the deadline.",
+                "demo-chat-4");
+        ensureChatMessage(room, shawonSir,
+                "Monday's SEC - A CSE 3220 lab has been shifted to seminar room CSE-306 for the Sprint-3 live demo.",
+                "demo-chat-5");
+        ensureChatMessage(room, rusho,
+                "Noted Sir! Our team just verified Docker Compose and submitted the SRS case study report.",
+                "demo-chat-6");
+        ensureChatMessage(room, nabilSir,
+                "Great progress teams. Please check the new case study rubric under Notices before finalizing your PDFs.",
+                "demo-chat-7");
+        ensureChatMessage(room, student1,
+                "Voted on the CT-2 review poll — Sunday 4:00 PM works best for SEC - A!",
+                "demo-chat-8");
+        ensureChatMessage(room, cr,
+                "Also remember to vote on Shawon Sir's hosting stack poll and register your presentation slot in Forms.",
+                "demo-chat-9");
+        ensureChatMessage(room, alif,
+                "Just registered our group slot! Good luck everyone for CT-2 and the viva.",
+                "demo-chat-10");
     }
 
     private void seedClassroomNotifications(
@@ -676,19 +672,31 @@ public class ClassroomDemoSeeder {
                 "demo-notif-room-" + room.getId() + "-priv-alif", List.of(alif, nabilSir));
     }
 
-    private Notice taggedNotice(
-            Classroom room, User author, String title, String body, boolean pinned,
+    private Notice ensureNotice(
+            Map<String, Notice> byTitle, Classroom room, User author, String title, String body, boolean pinned,
             List<ClassSection> secTags, List<Subject> subjTags) {
+        String key = title.trim().toLowerCase(java.util.Locale.ROOT);
+        Notice existing = byTitle.get(key);
+        if (existing != null) {
+            return existing;
+        }
         Notice n = new Notice(title, body, pinned, author, room);
         n.replaceSections(secTags);
         n.replaceSubjects(subjTags);
-        return n;
+        Notice saved = notices.save(n);
+        byTitle.put(key, saved);
+        return saved;
     }
 
-    private Assignment saveTaggedAssignment(
-            Classroom room, User author, String title, String description,
+    private Assignment ensureAssignment(
+            Map<String, Assignment> byTitle, Classroom room, User author, String title, String description,
             Instant dueAt, String link, AssignmentStatus status,
             List<ClassSection> secTags, List<Subject> subjTags) {
+        String key = title.trim().toLowerCase(java.util.Locale.ROOT);
+        Assignment existing = byTitle.get(key);
+        if (existing != null) {
+            return existing;
+        }
         Assignment a = Assignment.builder()
                 .classroom(room)
                 .title(title)
@@ -701,22 +709,48 @@ public class ClassroomDemoSeeder {
                 .build();
         a.replaceSections(secTags);
         a.replaceSubjects(subjTags);
-        return assignments.save(a);
+        Assignment saved = assignments.save(a);
+        byTitle.put(key, saved);
+        return saved;
     }
 
-    private ClassForm saveTaggedForm(
-            Classroom room, User author, String title, String description, String url,
+    private void ensureSubmission(Assignment assignment, User learner, Instant submittedAt) {
+        if (!submissions.existsByAssignmentIdAndStudentId(assignment.getId(), learner.getId())) {
+            submissions.save(new Submission(assignment, learner, submittedAt));
+        }
+    }
+
+    private ClassForm ensureForm(
+            Map<String, ClassForm> byTitle, Classroom room, User author, String title, String description, String url,
             Instant deadline, List<ClassSection> secTags, List<Subject> subjTags) {
+        String key = title.trim().toLowerCase(java.util.Locale.ROOT);
+        ClassForm existing = byTitle.get(key);
+        if (existing != null) {
+            return existing;
+        }
         ClassForm f = new ClassForm(room, title, description, url, deadline, author);
         f.replaceSections(secTags);
         f.replaceSubjects(subjTags);
-        return forms.save(f);
+        ClassForm saved = forms.save(f);
+        byTitle.put(key, saved);
+        return saved;
     }
 
-    private Poll savePoll(
-            Classroom room, User author, String question,
+    private void ensureFormResponse(ClassForm form, User learner, Instant submittedAt) {
+        if (!formResponses.existsByFormIdAndStudentId(form.getId(), learner.getId())) {
+            formResponses.save(new FormResponse(form, learner, submittedAt));
+        }
+    }
+
+    private Poll ensurePoll(
+            Map<String, Poll> byQuestion, Classroom room, User author, String question,
             PollIdentityMode identityMode, PollResultVisibility visibility, PollStatus status,
             List<ClassSection> secTags, List<Subject> subjTags, List<String> optionLabels) {
+        String key = question.trim().toLowerCase(java.util.Locale.ROOT);
+        Poll existing = byQuestion.get(key);
+        if (existing != null) {
+            return existing;
+        }
         Poll p = new Poll(room, author, question, identityMode, visibility);
         p.setStatus(status);
         p.replaceSections(secTags);
@@ -724,13 +758,25 @@ public class ClassroomDemoSeeder {
         for (int i = 0; i < optionLabels.size(); i++) {
             p.addOption(new PollOption(p, optionLabels.get(i), i));
         }
-        return polls.saveAndFlush(p);
+        Poll saved = polls.saveAndFlush(p);
+        byQuestion.put(key, saved);
+        return saved;
     }
 
-    private void castVote(Poll poll, PollOption option, User voter, Instant votedAt) {
+    private void castVoteIfAbsent(Poll poll, PollOption option, User voter, Instant votedAt) {
+        if (pollVoterRecords.existsByPollIdAndVoterId(poll.getId(), voter.getId())) {
+            return;
+        }
         pollVoterRecords.save(new PollVoterRecord(poll, voter, votedAt));
         pollBallots.save(new PollBallot(
                 poll, option, poll.getIdentityMode() == PollIdentityMode.NAMED ? voter : null));
+    }
+
+    private void ensureChatMessage(Classroom room, User sender, String content, String clientMessageId) {
+        if (chatMessages.findByClassroomIdAndSenderIdAndClientMessageId(
+                room.getId(), sender.getId(), clientMessageId).isEmpty()) {
+            chatMessages.save(new ChatMessage(room, sender, content, clientMessageId));
+        }
     }
 
     private void ensureReference(

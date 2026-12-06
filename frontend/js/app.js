@@ -744,7 +744,7 @@
         <div class="routine-tabs" role="tablist" aria-label="Section routine tabs">${sectionTabs}</div>
         <div class="row-wrap" style="align-items:end">
           <label>Week of <input id="roomRoutineWeek" type="date" value="${esc(workspace.routineWeekOf || '')}"></label>
-          <button class="btn sm ghost" type="button" id="roomRoutineTemplate">Recurring view</button>
+          <button class="btn sm ghost" type="button" id="roomRoutineTemplate" ${workspace.routineWeekOf ? '' : 'disabled aria-disabled="true" title="Already showing recurring view"'}>Recurring view</button>
           ${isRoomCr ? '<button class="btn sm ghost" type="button" id="roomRoutineHistory">Action history</button>' : ''}
         </div>
       </div>
@@ -965,7 +965,7 @@
       ${sources ? `<div class="assistant-sources">${sources}</div>` : ''}${actionCard}</div>`;
   }
 
-  function renderWorkspaceAssistantAndNotifications(workspace) {
+  function renderWorkspaceAssistant(workspace) {
     const { room } = workspace;
     const msgs = workspace.assistantMessages || [];
     const hint = room.role === 'CR'
@@ -1020,7 +1020,6 @@
     const messagesHtml = msgs.length
       ? msgs.map(renderRoomAssistantMessage).join('')
       : `<div class="msg ai"><small>Classroom assistant</small>${esc(hint)}</div>`;
-    const notifications = workspace.notifications || [];
 
     return `<section class="card" style="margin-top:16px">
       <div class="row-wrap" style="justify-content:space-between;align-items:center">
@@ -1035,19 +1034,24 @@
         <input id="roomAssistantInput" placeholder="Ask or instruct in ${esc(room.name)}…" autocomplete="off" ${workspace.assistantLoading ? 'disabled' : ''}>
         <button class="btn" type="submit" ${workspace.assistantLoading ? 'disabled' : ''}>${workspace.assistantLoading ? 'Working…' : 'Send'}</button>
       </form>
-    </section>
-    <section class="card" style="margin-top:16px">
+    </section>`;
+  }
+
+  function renderWorkspaceNotifications(workspace) {
+    const notifications = workspace.notifications || [];
+    return `<section class="card" style="margin-top:16px">
       <div class="row-wrap" style="justify-content:space-between;align-items:center">
-        <h2>Classroom notifications</h2>
+        <h2 style="margin:0">Classroom notifications</h2>
         <button class="btn sm ghost" type="button" id="refreshRoomNotifications">Refresh</button>
       </div>
-      <div id="roomNotificationList">${notifications.length
-        ? notifications.map(n => `<article style="padding:8px 0;border-bottom:1px solid var(--line)">
-            <div class="row-wrap" style="justify-content:space-between">
+      <p class="sub" style="margin-top:6px">Live room announcements, routine changes, coursework updates, and private replies visible to you.</p>
+      <div id="roomNotificationList" style="margin-top:8px">${notifications.length
+        ? notifications.map(n => `<article style="padding:10px 0;border-bottom:1px solid var(--line)">
+            <div class="row-wrap" style="justify-content:space-between;gap:6px">
               <b>${esc(n.title)}</b>
               <span class="sub">${esc(n.eventType)}${n.sectionName ? ' · ' + esc(n.sectionName) : ''} · ${esc(fmtDateTime(n.createdAt))}</span>
             </div>
-            <p style="margin:4px 0">${esc(n.message)}</p>
+            <p style="margin:4px 0 0">${esc(n.message)}</p>
           </article>`).join('')
         : '<p class="sub">No classroom notifications yet.</p>'}</div>
     </section>`;
@@ -1334,7 +1338,8 @@
           ['forms', 'Forms & Polls', formCount],
           ['routine', 'Routine', workspace.routine ? workspace.routine.totalSlots : null],
           ['chat', 'Chat', (workspace.chatMessages || []).length],
-          ['assistant', 'AI Assistant', notifCount],
+          ['notifications', 'Notifications', notifCount],
+          ['assistant', 'AI Assistant', null],
           ['files', 'Files & Drive', fileCount]
         ];
         const tabBar = `<nav class="room-tabs" role="tablist" aria-label="Classroom workspace tabs">
@@ -1346,7 +1351,8 @@
         else if (activeTab === 'forms') tabBody = renderWorkspaceFormsTab(workspace);
         else if (activeTab === 'routine') tabBody = renderWorkspaceRoutine(workspace);
         else if (activeTab === 'chat') tabBody = renderWorkspaceChat(workspace);
-        else if (activeTab === 'assistant') tabBody = renderWorkspaceAssistantAndNotifications(workspace);
+        else if (activeTab === 'notifications') tabBody = renderWorkspaceNotifications(workspace);
+        else if (activeTab === 'assistant') tabBody = renderWorkspaceAssistant(workspace);
         else tabBody = renderWorkspaceDriveStorage(workspace);
 
         return `<div class="row-wrap" style="justify-content:space-between;align-items:center;margin-bottom:14px">
@@ -1711,18 +1717,19 @@
     const workspace = await Api.get(path);
     workspace.notices = (await Api.get(path + '/notices')).content;
     const secParam = workspace.selectedSection ? `?sectionId=${workspace.selectedSection}` : '';
+    const isStaff = ['CR', 'TEACHER'].includes(workspace.room.role);
     const e12Reqs = [
       Api.get(path + '/routine' + secParam),
       Api.get(path + '/routine/meta'),
       Api.get(path + '/feed'),
       Api.get(path + '/polls'),
       Api.get(path + '/notifications'),
-      workspace.room.role === 'STUDENT' ? null : Api.get(path + '/storage/google-drive'),
+      isStaff ? Api.get(path + '/storage/google-drive').catch(() => null) : Promise.resolve(null),
       Api.get(path + '/files'),
       Api.get(path + '/chat/messages?size=50'),
       Api.get(path + '/chat/online')
     ];
-    if (['CR', 'TEACHER'].includes(workspace.room.role)) e12Reqs.push(Api.get(path + '/teaching'));
+    if (isStaff) e12Reqs.push(Api.get(path + '/teaching'));
     const [routineRes, metaRes, feedRes, pollRes, notifRes, driveRes, filesRes, chatRes, onlineRes, teachRes] = await Promise.all(e12Reqs);
     workspace.activeTab = initialTab || 'notices';
     workspace.routine = routineRes;
@@ -2958,6 +2965,7 @@
           roomAction(refreshSectionRoutine);
         };
         if ($('#roomRoutineTemplate')) $('#roomRoutineTemplate').onclick = () => {
+          if (!workspace.routineWeekOf) return;
           workspace.routineWeekOf = null;
           roomAction(refreshSectionRoutine);
         };
@@ -3136,8 +3144,9 @@
           });
         };
         const refreshDrive = async () => {
+          const isStaff = ['CR', 'TEACHER'].includes(workspace.room.role);
           const [dRes, fRes] = await Promise.all([
-            workspace.room.role === 'STUDENT' ? null : Api.get(path + '/storage/google-drive'),
+            isStaff ? Api.get(path + '/storage/google-drive').catch(() => null) : Promise.resolve(null),
             Api.get(path + '/files')
           ]);
           workspace.driveStatus = dRes;
@@ -3500,11 +3509,15 @@
   function refreshLivePanels(ws) {
     if (state.workspace !== ws || currentPage() !== 'classrooms') return;
     const content = document.createElement('template');
-    content.innerHTML = renderWorkspaceChat(ws) + renderWorkspaceAssistantAndNotifications(ws);
+    content.innerHTML = renderWorkspaceChat(ws) + renderWorkspaceNotifications(ws);
     for (const id of ['#roomChatMsgs', '#roomOnline', '#roomNotificationList']) {
       const panel = $(id);
       if (panel) panel.replaceChildren(...content.content.querySelector(id).childNodes);
     }
+    const notifBadge = $('[data-room-tab="notifications"] .tab-count');
+    if (notifBadge) notifBadge.textContent = String((ws.notifications || []).length);
+    const chatBadge = $('[data-room-tab="chat"] .tab-count');
+    if (chatBadge) chatBadge.textContent = String((ws.chatMessages || []).length);
   }
 
   addEventListener('chat:message', e => {
