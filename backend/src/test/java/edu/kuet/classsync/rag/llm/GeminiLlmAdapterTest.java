@@ -30,11 +30,11 @@ class GeminiLlmAdapterTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("""
                         {
-                          "systemInstruction":{"parts":[{"text":"You are the ClassSync class assistant. Answer using only the supplied class documents. If they do not contain the answer, say so instead of guessing.\\n\\nContext"}]},
+                          "systemInstruction":{"parts":[{"text":"%s\\n\\nContext"}]},
                           "contents":[{"role":"user","parts":[{"text":"When is the quiz?"}]}]
-                        }"""))
+                        }""".formatted(GeminiLlmAdapter.SYSTEM_INSTRUCTIONS)))
                 .andRespond(withSuccess("""
-                        {"candidates":[{"content":{"parts":[{"text":"The quiz is Monday."}]}}]}
+                        {"candidates":[{"content":{"parts":[{"text":"The quiz is Monday.","thoughtSignature":"sig123"}],"role":"model"},"finishReason":"STOP"}],"modelVersion":"gemini-flash-latest"}
                         """, MediaType.APPLICATION_JSON));
 
         assertThat(client.complete("Context", "When is the quiz?")).isEqualTo("The quiz is Monday.");

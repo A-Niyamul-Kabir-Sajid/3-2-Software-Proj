@@ -574,7 +574,7 @@ public class ClassroomCourseworkService {
 
     @Transactional
     public SubmissionResponse completeAssignment(Long roomId, Long id) {
-        ClassroomMember student = requireStudent(roomId);
+        ClassroomMember learner = requireStudentOrCr(roomId);
         Assignment a = findRoomAssignment(roomId, id);
         if (!AssignmentStateFactory.of(a.getStatus()).visibleToStudents()) {
             throw new ResourceNotFoundException("Assignment", id);
@@ -582,16 +582,16 @@ public class ClassroomCourseworkService {
         if (a.getStatus() != AssignmentStatus.PUBLISHED) {
             throw new BadRequestException("Closed assignments cannot be completed");
         }
-        if (submissionRepository.existsByAssignmentIdAndStudentId(id, student.getUser().getId())) {
+        if (submissionRepository.existsByAssignmentIdAndStudentId(id, learner.getUser().getId())) {
             throw new ConflictException("Assignment already marked complete");
         }
-        Submission saved = submissionRepository.save(new Submission(a, student.getUser(), Instant.now()));
+        Submission saved = submissionRepository.save(new Submission(a, learner.getUser(), Instant.now()));
         return AssignmentMapper.toSubmissionResponse(saved);
     }
 
     @Transactional
     public void uncompleteAssignment(Long roomId, Long id) {
-        ClassroomMember student = requireStudent(roomId);
+        ClassroomMember learner = requireStudentOrCr(roomId);
         Assignment a = findRoomAssignment(roomId, id);
         if (!AssignmentStateFactory.of(a.getStatus()).visibleToStudents()) {
             throw new ResourceNotFoundException("Assignment", id);
@@ -599,7 +599,7 @@ public class ClassroomCourseworkService {
         if (a.getStatus() != AssignmentStatus.PUBLISHED) {
             throw new BadRequestException("Closed assignments cannot be reopened");
         }
-        Submission submission = submissionRepository.findByAssignmentIdAndStudentId(id, student.getUser().getId())
+        Submission submission = submissionRepository.findByAssignmentIdAndStudentId(id, learner.getUser().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Submission", id));
         submissionRepository.delete(submission);
     }
@@ -619,6 +619,12 @@ public class ClassroomCourseworkService {
     @Transactional(readOnly = true)
     public List<ClassroomFormResponse> listForms(
             Long roomId, Long sectionId, Long subjectId, Boolean noSubject, String statusFilter) {
+        return listForms(roomId, sectionId, subjectId, noSubject, statusFilter, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ClassroomFormResponse> listForms(
+            Long roomId, Long sectionId, Long subjectId, Boolean noSubject, String statusFilter, String sortKey) {
         ClassroomMember viewer = classrooms.requireMember(roomId);
         String normalizedStatus = normalizeStatusFilter(statusFilter);
         List<ClassForm> visible = formRepository.findByClassroomIdOrderByIdDesc(roomId).stream()
@@ -630,6 +636,13 @@ public class ClassroomCourseworkService {
         Map<String, List<ResolvedReferenceResponse>> refsByKey =
                 referenceService.resolveAllForRoom(roomId, viewer.getUser());
 
+        Comparator<ClassForm> comparator = switch (sortKey == null ? "newest" : sortKey.trim().toLowerCase(Locale.ROOT)) {
+            case "deadline", "due" -> Comparator.comparing(ClassForm::getDeadline, Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(ClassForm::getId, Comparator.reverseOrder());
+            default -> Comparator.comparing(ClassForm::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(ClassForm::getId, Comparator.reverseOrder());
+        };
+
         return visible.stream()
                 .filter(f -> {
                     if (normalizedStatus == null) {
@@ -638,6 +651,7 @@ public class ClassroomCourseworkService {
                     boolean done = submittedMap.getOrDefault(f.getId(), false);
                     return "completed".equals(normalizedStatus) ? done : !done;
                 })
+                .sorted(comparator)
                 .map(f -> toFormResponse(
                         f,
                         submittedMap.getOrDefault(f.getId(), false),
@@ -755,7 +769,7 @@ public class ClassroomCourseworkService {
 
     @Transactional
     public FormSubmissionResponse submitForm(Long roomId, Long id) {
-        ClassroomMember student = requireStudent(roomId);
+        ClassroomMember learner = requireStudentOrCr(roomId);
         ClassForm form = findRoomForm(roomId, id);
         if (form.isArchived()) {
             throw new ResourceNotFoundException("ClassForm", id);
@@ -763,16 +777,16 @@ public class ClassroomCourseworkService {
         if (form.getDeadline() != null && Instant.now().isAfter(form.getDeadline())) {
             throw new BadRequestException("Form deadline has passed");
         }
-        if (formResponseRepository.existsByFormIdAndStudentId(id, student.getUser().getId())) {
+        if (formResponseRepository.existsByFormIdAndStudentId(id, learner.getUser().getId())) {
             throw new ConflictException("Form already submitted");
         }
-        FormResponse saved = formResponseRepository.save(new FormResponse(form, student.getUser(), Instant.now()));
+        FormResponse saved = formResponseRepository.save(new FormResponse(form, learner.getUser(), Instant.now()));
         return FormMapper.toSubmissionResponse(saved);
     }
 
     @Transactional
     public void unsubmitForm(Long roomId, Long id) {
-        ClassroomMember student = requireStudent(roomId);
+        ClassroomMember learner = requireStudentOrCr(roomId);
         ClassForm form = findRoomForm(roomId, id);
         if (form.isArchived()) {
             throw new ResourceNotFoundException("ClassForm", id);
@@ -780,7 +794,7 @@ public class ClassroomCourseworkService {
         if (form.getDeadline() != null && Instant.now().isAfter(form.getDeadline())) {
             throw new BadRequestException("Form deadline has passed");
         }
-        FormResponse existing = formResponseRepository.findByFormIdAndStudentId(id, student.getUser().getId())
+        FormResponse existing = formResponseRepository.findByFormIdAndStudentId(id, learner.getUser().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("FormResponse", id));
         formResponseRepository.delete(existing);
     }
@@ -805,10 +819,10 @@ public class ClassroomCourseworkService {
         return member;
     }
 
-    private ClassroomMember requireStudent(Long roomId) {
+    private ClassroomMember requireStudentOrCr(Long roomId) {
         ClassroomMember member = classrooms.requireMember(roomId);
-        if (member.getRole() != RoleName.STUDENT) {
-            throw new ForbiddenOperationException("Classroom student role required");
+        if (member.getRole() != RoleName.STUDENT && member.getRole() != RoleName.CR) {
+            throw new ForbiddenOperationException("Classroom student or CR role required");
         }
         return member;
     }

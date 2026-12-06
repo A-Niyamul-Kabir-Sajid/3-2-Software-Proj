@@ -14,11 +14,21 @@ public final class ClassroomAssistantDtos {
 
     private ClassroomAssistantDtos() { }
 
+    public record ChatTurn(
+            String role,
+            String content) { }
+
     public record ClassroomAskRequest(
             @NotBlank(message = "Prompt is required")
             @Size(max = 2000, message = "Prompt must be at most 2000 characters")
             String prompt,
-            String timeZone) { }
+            String timeZone,
+            List<ChatTurn> history) {
+
+        public ClassroomAskRequest(String prompt, String timeZone) {
+            this(prompt, timeZone, List.of());
+        }
+    }
 
     public record ConfirmActionRequest(String previewHash) { }
 

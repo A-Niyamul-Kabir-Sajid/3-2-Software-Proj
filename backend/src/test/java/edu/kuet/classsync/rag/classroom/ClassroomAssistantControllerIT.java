@@ -164,6 +164,87 @@ class ClassroomAssistantControllerIT {
                                 {"prompt":"What forms are open?","timeZone":"Asia/Dhaka"}"""))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value(containsString("Lab Group Registration")));
+
+        // Generic date/day question works even without matching classroom docs
+        mvc.perform(post("/api/v1/classrooms/" + fx.roomId() + "/assistant/ask")
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"what day is today","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("TUESDAY, 2026-12-08")));
+    }
+
+    @Test
+    void sectionAliasEquivalenceAllSectionsDayReportAndFollowupContext() throws Exception {
+        RoomFixture fx = createRoom();
+        long secA = addSection(fx.roomId(), fx.crBearer(), "SEC - A");
+        long secB = addSection(fx.roomId(), fx.crBearer(), "SEC - B");
+        long subj1 = createSubject(fx.roomId(), fx.crBearer(), "CSE3201", "Software Engineering");
+        long subj2 = createSubject(fx.roomId(), fx.crBearer(), "CSE3217", "Mobile Computing");
+        createSlot(fx.roomId(), fx.crBearer(), secA, DayOfWeek.SUNDAY, "08:50", "09:40", "A-101", subj1, fx.sadia().getId());
+        createSlot(fx.roomId(), fx.crBearer(), secB, DayOfWeek.SUNDAY, "10:30", "11:20", "B-202", subj2, fx.otherTeacher().getId());
+
+        String askUrl = "/api/v1/classrooms/" + fx.roomId() + "/assistant/ask";
+
+        // 1. "routine sunday" returns ALL sections' report for Sunday
+        String sundayAllJson = mvc.perform(post(askUrl)
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"routine sunday","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("All Sections - SUNDAY")))
+                .andExpect(jsonPath("$.message").value(containsString("SEC - A")))
+                .andExpect(jsonPath("$.message").value(containsString("08:50-09:40")))
+                .andExpect(jsonPath("$.message").value(containsString("SEC - B")))
+                .andExpect(jsonPath("$.message").value(containsString("10:30-11:20")))
+                .andReturn().getResponse().getContentAsString();
+        String sundayAllMsg = json.readTree(sundayAllJson).get("message").asText();
+
+        // 2. Follow-up "Section B" understands user wants Section B's routine for Sunday
+        String followupPayloadB = json.writeValueAsString(java.util.Map.of(
+                "prompt", "Section B",
+                "timeZone", "Asia/Dhaka",
+                "history", List.of(
+                        java.util.Map.of("role", "user", "content", "routine sunday"),
+                        java.util.Map.of("role", "assistant", "content", sundayAllMsg)
+                )));
+        mvc.perform(post(askUrl)
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(followupPayloadB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("SEC - B - SUNDAY")))
+                .andExpect(jsonPath("$.message").value(containsString("10:30-11:20")))
+                .andExpect(jsonPath("$.message").value(not(containsString("08:50-09:40"))));
+
+        // 3. Section 1 == Section A equivalence (both directly and as follow-up)
+        String followupPayload1 = json.writeValueAsString(java.util.Map.of(
+                "prompt", "section 1",
+                "timeZone", "Asia/Dhaka",
+                "history", List.of(
+                        java.util.Map.of("role", "user", "content", "routine sunday"),
+                        java.util.Map.of("role", "assistant", "content", sundayAllMsg)
+                )));
+        mvc.perform(post(askUrl)
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(followupPayload1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("SEC - A - SUNDAY")))
+                .andExpect(jsonPath("$.message").value(containsString("08:50-09:40")))
+                .andExpect(jsonPath("$.message").value(not(containsString("10:30-11:20"))));
+
+        // Direct "section 2" maps to "SEC - B"
+        mvc.perform(post(askUrl)
+                        .header(HttpHeaders.AUTHORIZATION, fx.studentABearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"prompt":"Show section 2 routine","timeZone":"Asia/Dhaka"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value(containsString("### SEC - B Routine")))
+                .andExpect(jsonPath("$.message").value(containsString("10:30-11:20")));
     }
 
     @Test

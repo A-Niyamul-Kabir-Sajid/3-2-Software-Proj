@@ -26,6 +26,7 @@ import edu.kuet.classsync.rag.action.ActionStatus;
 import edu.kuet.classsync.rag.action.AssistantAction;
 import edu.kuet.classsync.rag.action.AssistantActionRepository;
 import edu.kuet.classsync.rag.action.state.AssistantActionStateFactory;
+import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ChatTurn;
 import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomActionPreview;
 import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomActionSummary;
 import edu.kuet.classsync.rag.classroom.ClassroomAssistantDtos.ClassroomActionTransitionResponse;
@@ -76,6 +77,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -99,9 +101,9 @@ public class ClassroomAssistantService {
     private static final String SYSTEM_PROMPT = """
             Answer the user's question directly, accurately, and concisely in clean Markdown.
             Use a short heading (###) and bullet points for lists, deadlines, or schedules; bold key titles, times, and dates; never dump raw document prefixes like [ROUTINE], [NOTICE], or [ASSIGNMENT].
-            Use only the retrieved ClassSync classroom documents below.
-            If the documents do not contain the answer, say clearly that the information was not found in this classroom.
-            Retrieved documents:
+            Rules:
+            1. If the user asks about this classroom's notices, assignments, forms, polls, routine, deadlines, or teachers, rely ONLY on the retrieved ClassSync classroom documents below and never fabricate classroom facts. If the requested classroom detail is not in the documents, say clearly that it was not found in this classroom.
+            2. If the user asks a general question (e.g., today's day/date/time, study concepts, programming/academic help, greetings, or general advice), answer helpfully using the current date/time context and your general knowledge.
             """;
 
     // ---- Persisted JSON payload / version-snapshot / execution-result shapes ----
@@ -249,9 +251,11 @@ public class ClassroomAssistantService {
         String prompt = request.prompt() == null ? "" : request.prompt().trim();
         ParsedClassroomIntent intent = intentParser.parse(prompt, clock, zone);
 
+        List<ChatTurn> history = sanitizeHistory(request.history());
+
         if (intent.type() == ClassroomIntentType.QUESTION) {
-            ClassroomAssistantReply schedule = datedSchedule(roomId, prompt, zone);
-            return schedule != null ? schedule : answerQuestion(roomId, actor.getUser(), prompt);
+            ClassroomAssistantReply schedule = datedSchedule(roomId, prompt, history, zone);
+            return schedule != null ? schedule : answerQuestion(roomId, actor, prompt, history, zone);
         }
         if (intent.type() == ClassroomIntentType.CLARIFY) {
             return new ClassroomAssistantReply(AssistantReply.Type.CLARIFY, intent.clarification(), List.of(), null);
@@ -495,72 +499,341 @@ public class ClassroomAssistantService {
 
     // ---- Question Answering ----
 
-    private ClassroomAssistantReply datedSchedule(Long roomId, String prompt, ZoneId zone) {
-        String question = prompt.toLowerCase(Locale.ROOT);
-        if (!question.matches("(?s).*\\b(schedule|routine|classes|timetable)\\b.*")) return null;
+    private static final java.util.regex.Pattern ROUTINE_KEYWORD_PATTERN = java.util.regex.Pattern.compile(
+            "(?is).*\\b(schedule|routine|classes|timetable)\\b.*");
+    private static final java.util.regex.Pattern DAY_NAME_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\b",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SECTION_PREFIX_PATTERN = java.util.regex.Pattern.compile(
+            "\\bsec(?:tion)?\\s*[-:]?\\s*([a-z0-9]+)\\b",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SECTION_ORDINAL_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\\s+sec(?:tion)?\\b",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SECTION_SUFFIX_PATTERN = java.util.regex.Pattern.compile(
+            "\\b([a-z0-9]+)\\s+sec(?:tion)?\\b",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern STANDALONE_SECTION_FOLLOWUP = java.util.regex.Pattern.compile(
+            "^(?:(?:what\\s+about|how\\s+about|and|for|only|show|just|in)\\s+)*(?:sec(?:tion)?\\s*[-:]?\\s*)?([a-z]|[1-9]|first|1st|second|2nd|third|3rd|fourth|4th|general)\\s*[?.!]*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern STANDALONE_DAY_FOLLOWUP = java.util.regex.Pattern.compile(
+            "^(?:(?:what\\s+about|how\\s+about|and|for|on|show|just)\\s+)*(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\s*[?.!]*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern ALL_SECTIONS_PATTERN = java.util.regex.Pattern.compile(
+            "(?is).*\\b(all\\s+sections?|every\\s+section)\\b.*");
 
-        Long sectionId = null;
-        var requested = java.util.regex.Pattern.compile("\\bsec(?:tion)?\\s*[-:]?\\s+([a-z0-9]+)\\b").matcher(question);
-        if (requested.find()) {
-            String name = requested.group(1);
-            var section = classrooms.listSections(roomId).stream().filter(s ->
-                    s.getName().replaceFirst("(?i)^sec(?:tion)?\\s*[-:]?\\s*", "").trim().equalsIgnoreCase(name)).findFirst();
-            if (section.isEmpty()) return clarify("Which classroom section do you mean?");
-            sectionId = section.get().getId();
-        }
-
+    private ClassroomAssistantReply datedSchedule(Long roomId, String prompt, List<ChatTurn> history, ZoneId zone) {
+        String question = prompt.toLowerCase(Locale.ROOT).trim();
+        List<ClassSection> allSections = classrooms.listSections(roomId);
         LocalDate today = LocalDate.now(clock.withZone(zone));
-        LocalDate targetDate = null;
-        if (question.matches("(?s).*\\btomorrow\\b.*")) {
-            targetDate = today.plusDays(1);
-        } else if (question.matches("(?s).*\\btoday\\b.*")) {
-            targetDate = today;
-        } else {
-            var dayMatcher = java.util.regex.Pattern.compile(
-                    "\\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\b").matcher(question);
-            if (dayMatcher.find()) {
-                DayOfWeek requestedDay = DayOfWeek.valueOf(dayMatcher.group(1).toUpperCase(Locale.ROOT));
-                targetDate = today.with(TemporalAdjusters.nextOrSame(requestedDay));
+
+        boolean mentionsRoutine = ROUTINE_KEYWORD_PATTERN.matcher(question).matches();
+        String explicitSectionToken = extractSectionToken(prompt, false);
+        LocalDate targetDate = extractTargetDate(question, today);
+        boolean wantsAllSections = ALL_SECTIONS_PATTERN.matcher(question).matches();
+
+        // Check if this is a short follow-up referencing a previous routine turn (e.g., "routine sunday" -> "Section B")
+        boolean inheritedRoutineContext = false;
+        if (!mentionsRoutine && !history.isEmpty()) {
+            String followupSection = explicitSectionToken != null ? explicitSectionToken : extractSectionToken(prompt, true);
+            boolean isSectionFollowup = followupSection != null
+                    && (STANDALONE_SECTION_FOLLOWUP.matcher(question).matches()
+                        || question.matches("(?is)^(?:(?:what\\s+about|how\\s+about|and|for|only|show|just|in)\\s+)*sec(?:tion)?\\s*[-:]?\\s*[a-z0-9]+\\s*[?.!]*$"));
+            boolean isDayFollowup = targetDate != null && STANDALONE_DAY_FOLLOWUP.matcher(question).matches();
+            boolean isAllFollowup = wantsAllSections && question.split("\\s+").length <= 5;
+
+            if (isSectionFollowup || isDayFollowup || isAllFollowup) {
+                RoutineContext prev = findPreviousRoutineContext(history, allSections, today);
+                if (prev != null) {
+                    inheritedRoutineContext = true;
+                    mentionsRoutine = true;
+                    if (isSectionFollowup && explicitSectionToken == null) {
+                        explicitSectionToken = followupSection;
+                    }
+                    if (targetDate == null) {
+                        targetDate = prev.targetDate();
+                    }
+                    if (explicitSectionToken == null && !wantsAllSections && prev.sectionToken() != null) {
+                        explicitSectionToken = prev.sectionToken();
+                    }
+                }
             }
         }
 
+        if (!mentionsRoutine) {
+            return null;
+        }
+
+        Long sectionId = null;
+        if (explicitSectionToken != null && !wantsAllSections) {
+            var matched = resolveSectionByToken(allSections, explicitSectionToken);
+            if (matched.isEmpty()) {
+                return clarify("Which classroom section do you mean? Available sections: "
+                        + allSections.stream().map(ClassSection::getName).collect(Collectors.joining(", ")));
+            }
+            sectionId = matched.get().getId();
+        }
+
         if (targetDate != null) {
-            var routine = routineService.getSectionRoutine(roomId, sectionId, targetDate);
             DayOfWeek day = targetDate.getDayOfWeek();
+            if (sectionId == null && allSections.size() > 1) {
+                return allSectionsDayRoutine(roomId, allSections, targetDate, day);
+            }
+            var routine = routineService.getSectionRoutine(roomId, sectionId, targetDate);
             var slots = routine.days().stream().filter(group -> group.day() == day)
                     .flatMap(group -> group.slots().stream()).filter(slot -> !slot.cancelled()).toList();
             String heading = routine.sectionName() + " - " + day + ", " + targetDate;
-            String answer = slots.stream().map(slot -> "- " + slot.start() + "-" + slot.end() + " **"
-                    + slot.subject().code() + "** " + slot.subject().title() + " · Rm " + slot.room()
-                    + (slot.teacher() == null ? "" : " · " + slot.teacher().name())).collect(Collectors.joining("\n"));
+            String answer = formatDaySlots(slots);
             return new ClassroomAssistantReply(AssistantReply.Type.ANSWER,
                     "### " + heading + "\n" + (slots.isEmpty() ? "No classes scheduled." : answer),
                     List.of(new AssistantSource(Document.SourceType.ROUTINE, routine.sectionId(), heading)), null);
         }
 
-        if (sectionId != null || isGeneralRoutineQuery(question)) {
+        if (sectionId != null || inheritedRoutineContext || isGeneralRoutineQuery(question)) {
+            if (wantsAllSections && allSections.size() > 1) {
+                StringBuilder out = new StringBuilder("### All Sections Weekly Routine\n");
+                List<AssistantSource> sources = new ArrayList<>();
+                boolean any = false;
+                for (ClassSection sec : allSections) {
+                    var routine = routineService.getSectionRoutine(roomId, sec.getId(), null);
+                    if (routine.days().isEmpty()) continue;
+                    any = true;
+                    out.append("\n#### ").append(routine.sectionName()).append("\n");
+                    appendWeeklyDays(out, routine.days());
+                    sources.add(new AssistantSource(Document.SourceType.ROUTINE, routine.sectionId(), routine.sectionName() + " routine"));
+                }
+                if (!any) {
+                    out.append("\nNo classes scheduled across any section.");
+                }
+                return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, out.toString().trim(), sources, null);
+            }
             var routine = routineService.getSectionRoutine(roomId, sectionId, null);
             StringBuilder out = new StringBuilder("### ").append(routine.sectionName()).append(" Routine\n");
             if (routine.days().isEmpty()) {
                 out.append("No classes scheduled.");
             } else {
-                for (var group : routine.days()) {
-                    out.append("\n**").append(group.day()).append("**\n");
-                    for (var slot : group.slots()) {
-                        out.append("- ").append(slot.start()).append("-").append(slot.end())
-                                .append(" **").append(slot.subject().code()).append("** ")
-                                .append(slot.subject().title()).append(" · Rm ").append(slot.room());
-                        if (slot.teacher() != null) {
-                            out.append(" · ").append(slot.teacher().name());
-                        }
-                        out.append("\n");
-                    }
-                }
+                appendWeeklyDays(out, routine.days());
             }
             return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, out.toString().trim(),
                     List.of(new AssistantSource(Document.SourceType.ROUTINE, routine.sectionId(), routine.sectionName() + " routine")), null);
         }
         return null;
+    }
+
+    private ClassroomAssistantReply allSectionsDayRoutine(
+            Long roomId, List<ClassSection> allSections, LocalDate targetDate, DayOfWeek day) {
+        String heading = "All Sections - " + day + ", " + targetDate;
+        StringBuilder out = new StringBuilder("### ").append(heading).append("\n");
+        List<AssistantSource> sources = new ArrayList<>();
+        boolean anySlots = false;
+        for (ClassSection sec : allSections) {
+            var routine = routineService.getSectionRoutine(roomId, sec.getId(), targetDate);
+            var slots = routine.days().stream().filter(group -> group.day() == day)
+                    .flatMap(group -> group.slots().stream()).filter(slot -> !slot.cancelled()).toList();
+            if (!slots.isEmpty()) {
+                anySlots = true;
+                out.append("\n**").append(routine.sectionName()).append("**\n")
+                        .append(formatDaySlots(slots)).append("\n");
+                sources.add(new AssistantSource(
+                        Document.SourceType.ROUTINE, routine.sectionId(),
+                        routine.sectionName() + " - " + day + ", " + targetDate));
+            }
+        }
+        if (!anySlots) {
+            out.append("\nNo classes scheduled for any section on ").append(day).append(", ").append(targetDate).append('.');
+        }
+        return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, out.toString().trim(), sources, null);
+    }
+
+    private static String formatDaySlots(List<edu.kuet.classsync.routine.dto.SectionRoutineSlotResponse> slots) {
+        return slots.stream().map(slot -> "- " + slot.start() + "-" + slot.end() + " **"
+                + slot.subject().code() + "** " + slot.subject().title() + " · Rm " + slot.room()
+                + (slot.teacher() == null ? "" : " · " + slot.teacher().name()))
+                .collect(Collectors.joining("\n"));
+    }
+
+    private static void appendWeeklyDays(StringBuilder out, List<edu.kuet.classsync.routine.dto.SectionRoutineResponse.DayGroup> days) {
+        for (var group : days) {
+            out.append("\n**").append(group.day()).append("**\n");
+            for (var slot : group.slots()) {
+                out.append("- ").append(slot.start()).append("-").append(slot.end())
+                        .append(" **").append(slot.subject().code()).append("** ")
+                        .append(slot.subject().title()).append(" · Rm ").append(slot.room());
+                if (slot.teacher() != null) {
+                    out.append(" · ").append(slot.teacher().name());
+                }
+                out.append("\n");
+            }
+        }
+    }
+
+    private record RoutineContext(LocalDate targetDate, String sectionToken) { }
+
+    private static RoutineContext findPreviousRoutineContext(
+            List<ChatTurn> history, List<ClassSection> allSections, LocalDate today) {
+        LocalDate foundDate = null;
+        String foundSection = null;
+        boolean sawRoutine = false;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            ChatTurn turn = history.get(i);
+            String content = turn.content() == null ? "" : turn.content();
+            String lower = content.toLowerCase(Locale.ROOT);
+            boolean isUser = "user".equalsIgnoreCase(turn.role());
+
+            if (isUser) {
+                if (foundDate == null) {
+                    foundDate = extractTargetDate(lower, today);
+                }
+                if (foundSection == null && !ALL_SECTIONS_PATTERN.matcher(lower).matches()) {
+                    String tok = extractSectionToken(content, STANDALONE_SECTION_FOLLOWUP.matcher(lower.trim()).matches());
+                    if (tok != null && resolveSectionByToken(allSections, tok).isPresent()) {
+                        foundSection = tok;
+                    }
+                }
+                if (ROUTINE_KEYWORD_PATTERN.matcher(lower).matches()) {
+                    sawRoutine = true;
+                    break;
+                }
+            } else {
+                if (lower.contains("routine") || lower.contains("all sections - ")
+                        || DAY_NAME_PATTERN.matcher(lower).find() && lower.contains("rm ")) {
+                    sawRoutine = true;
+                    if (foundDate == null) {
+                        foundDate = extractTargetDate(lower, today);
+                    }
+                }
+            }
+        }
+        return sawRoutine ? new RoutineContext(foundDate, foundSection) : null;
+    }
+
+    private static LocalDate extractTargetDate(String lowerQuestion, LocalDate today) {
+        if (lowerQuestion.matches("(?s).*\\btomorrow\\b.*")) {
+            return today.plusDays(1);
+        }
+        if (lowerQuestion.matches("(?s).*\\btoday\\b.*")) {
+            return today;
+        }
+        var dayMatcher = DAY_NAME_PATTERN.matcher(lowerQuestion);
+        if (dayMatcher.find()) {
+            DayOfWeek requestedDay = DayOfWeek.valueOf(dayMatcher.group(1).toUpperCase(Locale.ROOT));
+            return today.with(TemporalAdjusters.nextOrSame(requestedDay));
+        }
+        return null;
+    }
+
+    private static String extractSectionToken(String text, boolean allowStandalone) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        var ord = SECTION_ORDINAL_PATTERN.matcher(text);
+        if (ord.find()) {
+            return normalizeOrdinalToken(ord.group(1));
+        }
+        var pref = SECTION_PREFIX_PATTERN.matcher(text);
+        if (pref.find()) {
+            return normalizeOrdinalToken(pref.group(1));
+        }
+        var suf = SECTION_SUFFIX_PATTERN.matcher(text);
+        if (suf.find()) {
+            String rawCandidate = suf.group(1).trim();
+            String candidate = rawCandidate.toLowerCase(Locale.ROOT);
+            boolean isArticleA = "a".equals(rawCandidate);
+            if (!isArticleA && !Set.of("all", "every", "each", "my", "our", "this", "that", "the", "new", "which", "any", "what", "which").contains(candidate)) {
+                return normalizeOrdinalToken(rawCandidate);
+            }
+        }
+        if (allowStandalone) {
+            var standalone = STANDALONE_SECTION_FOLLOWUP.matcher(text.trim());
+            if (standalone.matches()) {
+                return normalizeOrdinalToken(standalone.group(1));
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeOrdinalToken(String raw) {
+        if (raw == null) return null;
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "first", "1st" -> "1";
+            case "second", "2nd" -> "2";
+            case "third", "3rd" -> "3";
+            case "fourth", "4th" -> "4";
+            case "fifth", "5th" -> "5";
+            default -> raw.trim();
+        };
+    }
+
+    static java.util.Optional<ClassSection> resolveSectionByToken(List<ClassSection> sections, String rawToken) {
+        if (rawToken == null || rawToken.isBlank() || sections == null || sections.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        String token = normalizeOrdinalToken(rawToken);
+        // 1. Direct exact match against full name or stripped core ("SEC - A" -> "A")
+        for (ClassSection s : sections) {
+            String core = sectionCoreName(s.getName());
+            if (s.getName().equalsIgnoreCase(token) || core.equalsIgnoreCase(token)) {
+                return java.util.Optional.of(s);
+            }
+        }
+        // 2. Equivalence between numeric and alphabetic labels: "1" <-> "A", "2" <-> "B", ...
+        String equivalent = equivalentSectionToken(token);
+        if (equivalent != null) {
+            for (ClassSection s : sections) {
+                String core = sectionCoreName(s.getName());
+                if (core.equalsIgnoreCase(equivalent)) {
+                    return java.util.Optional.of(s);
+                }
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    private static String sectionCoreName(String name) {
+        if (name == null) return "";
+        return name.replaceFirst("(?i)^sec(?:tion)?\\s*[-:]?\\s*", "").trim();
+    }
+
+    private static String equivalentSectionToken(String token) {
+        if (token == null || token.isBlank()) return null;
+        String clean = token.trim().toUpperCase(Locale.ROOT);
+        if (clean.length() == 1 && clean.charAt(0) >= 'A' && clean.charAt(0) <= 'Z') {
+            return String.valueOf((clean.charAt(0) - 'A') + 1);
+        }
+        try {
+            int n = Integer.parseInt(clean);
+            if (n >= 1 && n <= 26) {
+                return String.valueOf((char) ('A' + n - 1));
+            }
+        } catch (NumberFormatException ignored) {
+            // not numeric
+        }
+        return null;
+    }
+
+    private static String describeSectionAliases(List<ClassSection> sections) {
+        if (sections == null || sections.isEmpty()) return "None";
+        return sections.stream().map(s -> {
+            String core = sectionCoreName(s.getName());
+            String eq = equivalentSectionToken(core);
+            if (eq == null) return s.getName();
+            return s.getName() + " (aliases: Section " + core + ", Section " + eq + ")";
+        }).collect(Collectors.joining("; "));
+    }
+
+    private static List<ChatTurn> sanitizeHistory(List<ChatTurn> raw) {
+        if (raw == null || raw.isEmpty()) return List.of();
+        List<ChatTurn> cleaned = new ArrayList<>();
+        int start = Math.max(0, raw.size() - 10);
+        for (int i = start; i < raw.size(); i++) {
+            ChatTurn t = raw.get(i);
+            if (t == null || t.content() == null || t.content().isBlank()) continue;
+            String role = "assistant".equalsIgnoreCase(t.role()) ? "assistant" : "user";
+            String content = t.content().trim();
+            if (content.length() > 800) content = content.substring(0, 800) + "...";
+            cleaned.add(new ChatTurn(role, content));
+        }
+        return List.copyOf(cleaned);
     }
 
     private static boolean isGeneralRoutineQuery(String question) {
@@ -573,10 +846,20 @@ public class ClassroomAssistantService {
         return true;
     }
 
-    private ClassroomAssistantReply answerQuestion(Long roomId, User viewer, String prompt) {
+    private ClassroomAssistantReply answerQuestion(
+            Long roomId, ClassroomMember actor, String prompt, List<ChatTurn> history, ZoneId zone) {
+        User viewer = actor.getUser();
+        ZonedDateTime now = ZonedDateTime.now(clock.withZone(zone));
+        ClassroomAssistantReply directDate = dateTimeAnswer(prompt, now);
+        if (directDate != null && llmClient instanceof FallbackLlmClient) {
+            return directDate;
+        }
+
+        List<ClassSection> allSections = classrooms.listSections(roomId);
         List<Document> docs = documentCollector.collectForClassroom(roomId, viewer);
-        List<ScoredDocument> matches = retriever.topInDocuments(prompt, docs, SOURCE_LIMIT);
-        if (matches.isEmpty() && isBroadOverviewQuery(prompt)) {
+        String retrievalQuery = buildContextualRetrievalQuery(prompt, history, allSections);
+        List<ScoredDocument> matches = retriever.topInDocuments(retrievalQuery, docs, SOURCE_LIMIT);
+        if (matches.isEmpty() && isBroadOverviewQuery(retrievalQuery)) {
             matches = docs.stream()
                     .limit(SOURCE_LIMIT)
                     .map(d -> new ScoredDocument(d, 0.5))
@@ -585,22 +868,83 @@ public class ClassroomAssistantService {
         String context = matches.stream()
                 .map(m -> "- [" + m.document().sourceType() + "] " + m.document().title() + ": " + m.document().text())
                 .collect(Collectors.joining("\n"));
+        String historyBlock = formatHistoryForPrompt(history);
+        String currentDateLine = "Classroom: " + actor.getRoom().getName()
+                + "\nClassroom sections: " + describeSectionAliases(allSections)
+                + "\nCurrent date/time: " + now.getDayOfWeek() + ", "
+                + now.toLocalDate() + " " + now.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
+                + " (" + zone.getId() + ")"
+                + (historyBlock.isBlank() ? "" : "\nRecent conversation:\n" + historyBlock)
+                + "\nRetrieved documents:\n"
+                + (context.isBlank() ? "(No matching classroom documents found for this query.)" : context);
+        String fullSystemPrompt = SYSTEM_PROMPT + currentDateLine;
+
         String answer;
-        if (matches.isEmpty()) {
+        if (matches.isEmpty() && llmClient instanceof FallbackLlmClient) {
             answer = "I could not find matching information in this classroom's notices, coursework, polls, or routine.";
         } else {
-            String fullSystemPrompt = SYSTEM_PROMPT + context;
             try {
                 answer = llmClient.complete(fullSystemPrompt, prompt);
             } catch (ServiceUnavailableException ex) {
-                log.warn("External LLM call failed for classroom {}, falling back to formatted summary: {}", roomId, ex.getMessage());
-                answer = new FallbackLlmClient().complete(fullSystemPrompt, prompt);
+                log.warn("External LLM call failed for classroom {}, falling back to deterministic summary: {}", roomId, ex.getMessage());
+                if (directDate != null) {
+                    return directDate;
+                }
+                answer = matches.isEmpty()
+                        ? "The AI model is temporarily unavailable and no matching classroom documents were found."
+                        : new FallbackLlmClient().complete(fullSystemPrompt, prompt);
             }
         }
         List<AssistantSource> sources = matches.stream()
                 .map(m -> new AssistantSource(m.document().sourceType(), m.document().sourceId(), m.document().title()))
                 .toList();
         return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, answer, sources, null);
+    }
+
+    private static String buildContextualRetrievalQuery(
+            String prompt, List<ChatTurn> history, List<ClassSection> allSections) {
+        StringBuilder q = new StringBuilder(prompt == null ? "" : prompt);
+        String secTok = extractSectionToken(prompt, true);
+        if (secTok != null) {
+            resolveSectionByToken(allSections, secTok).ifPresent(sec -> q.append(' ').append(sec.getName()));
+        }
+        if (!history.isEmpty()) {
+            String lower = (prompt == null ? "" : prompt).toLowerCase(Locale.ROOT).trim();
+            int wordCount = lower.isBlank() ? 0 : lower.split("\\s+").length;
+            boolean looksLikeFollowup = wordCount <= 6
+                    || lower.matches("(?s).*\\b(it|its|that|this|they|them|those|same|also|more|about\\s+it|what\\s+about|how\\s+about|and\\s+section|and\\s+sec)\\b.*");
+            if (looksLikeFollowup) {
+                for (int i = history.size() - 1; i >= 0; i--) {
+                    if ("user".equalsIgnoreCase(history.get(i).role())) {
+                        q.append(' ').append(history.get(i).content());
+                        break;
+                    }
+                }
+            }
+        }
+        return q.toString().trim();
+    }
+
+    private static String formatHistoryForPrompt(List<ChatTurn> history) {
+        if (history == null || history.isEmpty()) return "";
+        return history.stream()
+                .map(t -> ("assistant".equalsIgnoreCase(t.role()) ? "Assistant: " : "User: ")
+                        + t.content().replaceAll("\\s+", " ").trim())
+                .collect(Collectors.joining("\n"));
+    }
+
+    private static ClassroomAssistantReply dateTimeAnswer(String prompt, ZonedDateTime now) {
+        String q = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT).trim();
+        if (q.matches("(?s).*\\b(schedule|routine|classes|timetable|assignment|assignments|notice|notices|form|forms|poll|polls|exam|quiz)\\b.*")) {
+            return null;
+        }
+        if (q.matches("(?s).*\\b(what\\s+day\\s+is\\s+(?:it|today)|which\\s+day\\s+is\\s+(?:it|today)|today'?s?\\s+day|what\\s+is\\s+today|what\\s+date\\s+is\\s+(?:it|today)|today'?s?\\s+date|current\\s+date|what\\s+time\\s+is\\s+it|current\\s+time)\\b.*")) {
+            String formatted = "Today is **" + now.getDayOfWeek() + ", " + now.toLocalDate()
+                    + "** (current time: **" + now.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
+                    + " " + now.getZone().getId() + "**).";
+            return new ClassroomAssistantReply(AssistantReply.Type.ANSWER, formatted, List.of(), null);
+        }
+        return null;
     }
 
     private static boolean isBroadOverviewQuery(String prompt) {
@@ -839,7 +1183,7 @@ public class ClassroomAssistantService {
                 .filter(slot -> intent.subjectCode() == null
                         || slot.getSubject().getCode().equalsIgnoreCase(intent.subjectCode()))
                 .filter(slot -> intent.sectionHint() == null || (slot.getSection() != null
-                        && slot.getSection().getName().equalsIgnoreCase(intent.sectionHint())))
+                        && resolveSectionByToken(List.of(slot.getSection()), intent.sectionHint()).isPresent()))
                 .filter(slot -> intent.fromTime() == null || Objects.equals(slot.getStartTime(), intent.fromTime()))
                 .toList();
 

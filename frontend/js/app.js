@@ -340,18 +340,44 @@
     </form>`;
   }
 
+  function sortCourseworkItems(items, sortMode) {
+    const list = [...(items || [])];
+    if (sortMode === 'newest') {
+      return list.sort((a, b) => {
+        const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+        const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+        return (tb - ta) || ((b.id || 0) - (a.id || 0));
+      });
+    }
+    return list.sort((a, b) => {
+      const da = a.dueAt ? Date.parse(a.dueAt) : Number.POSITIVE_INFINITY;
+      const db = b.dueAt ? Date.parse(b.dueAt) : Number.POSITIVE_INFINITY;
+      if (da !== db) return da - db;
+      return (b.id || 0) - (a.id || 0);
+    });
+  }
+
   function renderFeedItemCard(item, room, workspace) {
     if (item.type === 'POLL' && item.poll) return renderPollBlock(item.poll, room);
+    const canMarkComplete = ['STUDENT', 'CR'].includes(room.role);
     const safeLink = item.link ? safeUrl(item.link) : '';
+    const isTrackable = item.type === 'ASSIGNMENT' || item.type === 'FORM';
+    const isDone = Boolean(isTrackable && item.completedOrSubmittedByMe);
+    const isOverdue = Boolean(isTrackable && item.dueAt && !isDone && Date.parse(item.dueAt) < Date.now());
+    const dueLabel = item.type === 'FORM' ? 'Deadline' : 'Due';
     const refsHtml = (item.references || []).map(r => r.accessible
       ? `<span class="tag on">${esc(r.targetType)}: ${esc(r.targetTitle)}</span>`
       : `<span class="tag">${esc(r.targetType)}: ${esc(r.unavailableReason || 'Archived or unavailable')}</span>`).join(' ');
-    return `<article class="card" style="margin-top:10px">
+    return `<article class="card ${isDone ? 'done' : ''}" style="margin-top:10px">
       <div class="row-wrap" style="justify-content:space-between">
         <h3>[${esc(item.type)}] ${esc(item.title)}</h3>
-        <span class="tag">${esc(item.status)}</span>
+        <div class="row-wrap" style="gap:6px">
+          ${isOverdue ? '<span class="tag" style="margin:0;border-color:#ff5a1f;color:#ffb020">Overdue</span>' : ''}
+          ${isDone ? '<span class="tag on" style="margin:0">Completed</span>' : ''}
+          <span class="tag" style="margin:0">${esc(item.status)}</span>
+        </div>
       </div>
-      <p class="sub">${esc(item.tagDisplay)} · by ${esc(item.author.name)}</p>
+      <p class="sub">${esc(item.tagDisplay)} · by ${esc(item.author.name)}${isTrackable ? ` · ${dueLabel}: ${esc(fmtDateTime(item.dueAt))}` : ''}</p>
       ${item.summary ? `<p style="margin-top:6px">${esc(item.summary)}</p>` : ''}
       <div class="row-wrap" style="margin-top:6px">
         ${safeLink ? `<a class="btn sm ghost" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open link</a>` : ''}
@@ -359,10 +385,10 @@
         ${refsHtml}
       </div>
       <div class="card-actions">
-        ${room.role === 'STUDENT' && item.type === 'ASSIGNMENT' && item.status === 'PUBLISHED'
+        ${canMarkComplete && item.type === 'ASSIGNMENT' && item.status === 'PUBLISHED'
           ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-asg-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
-        ${room.role === 'STUDENT' && item.type === 'FORM'
-          ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-form-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
+        ${canMarkComplete && item.type === 'FORM'
+          ? `<button class="btn sm ${item.completedOrSubmittedByMe ? 'ghost' : ''}" type="button" data-room-form-done="${item.id}" data-done="${item.completedOrSubmittedByMe ? '1' : '0'}">${item.completedOrSubmittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
         ${item.type === 'ASSIGNMENT'
           ? `<button class="btn sm ghost" type="button" data-room-toggle-disc="${item.id}">${String(workspace.openDiscussionId) === String(item.id) ? 'Hide discussion' : `Discussion (${item.visibleCommentCount || 0})`}</button>` : ''}
       </div>
@@ -437,17 +463,42 @@
   function renderWorkspaceAssignmentsTab(workspace) {
     const { room, sections } = workspace;
     const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const canMarkComplete = ['STUDENT', 'CR'].includes(room.role);
     const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
-    const assignments = (workspace.feed || []).filter(item => item.type === 'ASSIGNMENT');
+    const allAssignments = (workspace.feed || []).filter(item => item.type === 'ASSIGNMENT');
+    const compFilter = workspace.asgCompletionFilter || 'all';
+    const sortMode = workspace.asgSort || 'deadline';
+    const pendingCount = allAssignments.filter(i => !i.completedOrSubmittedByMe).length;
+    const doneCount = allAssignments.filter(i => i.completedOrSubmittedByMe).length;
+    const filteredAssignments = allAssignments.filter(item => {
+      if (compFilter === 'pending') return !item.completedOrSubmittedByMe;
+      if (compFilter === 'completed') return Boolean(item.completedOrSubmittedByMe);
+      return true;
+    });
+    const assignments = sortCourseworkItems(filteredAssignments, sortMode);
     const teaching = workspace.teaching;
     const tagSecChecks = renderNotionTagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]), 'All sections (search or select…)');
     const tagSubjChecks = renderNotionTagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code, s.title]), 'Select subjects…');
+
+    const statusSortBar = `<div class="row-wrap" style="justify-content:space-between;align-items:center;margin-top:10px">
+      ${canMarkComplete ? `<div class="row-wrap">
+        <button class="btn sm ${compFilter === 'all' ? '' : 'ghost'}" type="button" data-room-asg-filter="all">All (${allAssignments.length})</button>
+        <button class="btn sm ${compFilter === 'pending' ? '' : 'ghost'}" type="button" data-room-asg-filter="pending">Not completed (${pendingCount})</button>
+        <button class="btn sm ${compFilter === 'completed' ? '' : 'ghost'}" type="button" data-room-asg-filter="completed">Completed (${doneCount})</button>
+      </div>` : '<span></span>'}
+      <label class="row-wrap" style="gap:6px;font-size:.84rem">Sort
+        <select id="roomAsgSort" style="width:auto;padding:6px 12px">
+          <option value="deadline" ${sortMode === 'deadline' ? 'selected' : ''}>Deadline (soonest)</option>
+          <option value="newest" ${sortMode === 'newest' ? 'selected' : ''}>Newest first</option>
+        </select>
+      </label>
+    </div>`;
 
     const myAssignmentsHtml = isStaff && teaching ? `<div class="card" style="margin-top:16px">
       <h3>My assignments (${teaching.assignments.length})</h3>
       ${teaching.assignments.map(a => `<div class="slot-item" style="margin-top:6px">
         <b>${esc(a.title)}</b> (${esc(a.status)}) · ${a.completedCount} done<br>
-        <span class="sub">${esc(a.tagDisplay)}</span>
+        <span class="sub">${esc(a.tagDisplay)} · Due: ${esc(fmtDateTime(a.dueAt))}</span>
         <div class="row-wrap" style="margin-top:4px">
           ${a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-room-pub-asg="${a.id}">Publish</button>` : ''}
           ${a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-room-close-asg="${a.id}">Close</button>` : ''}
@@ -466,6 +517,7 @@
     return `<section style="margin-top:12px">
       <h2>Classroom assignments</h2>
       ${renderFeedFilterBar(workspace)}
+      ${statusSortBar}
       <div class="grid" style="margin-top:14px">
         <div>
           ${assignments.map(item => renderFeedItemCard(item, room, workspace)).join('') || '<p class="card sub">No assignments matching the filter.</p>'}
@@ -490,17 +542,43 @@
   function renderWorkspaceFormsTab(workspace) {
     const { room, sections } = workspace;
     const isStaff = ['CR', 'TEACHER'].includes(room.role);
+    const canMarkComplete = ['STUDENT', 'CR'].includes(room.role);
     const meta = workspace.routineMeta || { sections: sections || [], subjects: [] };
-    const formsAndPolls = (workspace.feed || []).filter(item => item.type === 'FORM' || item.type === 'POLL');
+    const allForms = (workspace.feed || []).filter(item => item.type === 'FORM');
+    const feedPolls = (workspace.feed || []).filter(item => item.type === 'POLL');
+    const compFilter = workspace.formCompletionFilter || 'all';
+    const sortMode = workspace.formSort || 'deadline';
+    const pendingCount = allForms.filter(i => !i.completedOrSubmittedByMe).length;
+    const doneCount = allForms.filter(i => i.completedOrSubmittedByMe).length;
+    const filteredForms = allForms.filter(item => {
+      if (compFilter === 'pending') return !item.completedOrSubmittedByMe;
+      if (compFilter === 'completed') return Boolean(item.completedOrSubmittedByMe);
+      return true;
+    });
+    const sortedForms = sortCourseworkItems(filteredForms, sortMode);
     const polls = workspace.polls || [];
     const teaching = workspace.teaching;
     const tagSecChecks = renderNotionTagPicker('sectionIds', 'Sections', (sections || []).map(s => [s.id, s.name]), 'All sections (search or select…)');
     const tagSubjChecks = renderNotionTagPicker('subjectIds', 'Subjects', (meta.subjects || []).map(s => [s.id, s.code, s.title]), 'Select subjects…');
 
+    const statusSortBar = `<div class="row-wrap" style="justify-content:space-between;align-items:center;margin-top:10px">
+      ${canMarkComplete ? `<div class="row-wrap">
+        <button class="btn sm ${compFilter === 'all' ? '' : 'ghost'}" type="button" data-room-form-filter="all">All forms (${allForms.length})</button>
+        <button class="btn sm ${compFilter === 'pending' ? '' : 'ghost'}" type="button" data-room-form-filter="pending">Not completed (${pendingCount})</button>
+        <button class="btn sm ${compFilter === 'completed' ? '' : 'ghost'}" type="button" data-room-form-filter="completed">Completed (${doneCount})</button>
+      </div>` : '<span></span>'}
+      <label class="row-wrap" style="gap:6px;font-size:.84rem">Sort forms
+        <select id="roomFormSort" style="width:auto;padding:6px 12px">
+          <option value="deadline" ${sortMode === 'deadline' ? 'selected' : ''}>Deadline (soonest)</option>
+          <option value="newest" ${sortMode === 'newest' ? 'selected' : ''}>Newest first</option>
+        </select>
+      </label>
+    </div>`;
+
     const myFormsHtml = isStaff && teaching ? `<div class="card" style="margin-top:16px">
       <h3>My forms (${teaching.forms.length}) &amp; polls (${teaching.polls.length})</h3>
       ${teaching.forms.map(f => `<div class="slot-item" style="margin-top:6px">
-        <b>${esc(f.title)}</b> (${f.submittedCount} submitted)
+        <b>${esc(f.title)}</b> (${f.submittedCount} submitted) · Deadline: ${esc(fmtDateTime(f.deadline))}
         <div class="row-wrap" style="margin-top:4px">
           ${!f.archived ? `<button class="btn sm ghost" type="button" data-room-arch-form="${f.id}">Archive</button>` : ''}
           <button class="btn sm danger" type="button" data-room-del-form="${f.id}">Delete</button>
@@ -518,9 +596,11 @@
     return `<section style="margin-top:12px">
       <h2>Forms &amp; classroom polls</h2>
       ${renderFeedFilterBar(workspace)}
+      ${statusSortBar}
       <div style="margin-top:12px">
-        ${formsAndPolls.map(item => renderFeedItemCard(item, room, workspace)).join('') || '<p class="card sub">No forms or polls matching the filter.</p>'}
-        ${polls.length && !formsAndPolls.some(i => i.type === 'POLL') ? `<h3>Polls</h3>${polls.map(p => renderPollBlock(p, room)).join('')}` : ''}
+        ${sortedForms.map(item => renderFeedItemCard(item, room, workspace)).join('') || '<p class="card sub">No forms matching the filter.</p>'}
+        ${compFilter === 'all' && feedPolls.length ? `<h3 style="margin-top:16px">Polls</h3>${feedPolls.map(item => renderFeedItemCard(item, room, workspace)).join('')}` : ''}
+        ${compFilter === 'all' && polls.length && !feedPolls.length ? `<h3 style="margin-top:16px">Polls</h3>${polls.map(p => renderPollBlock(p, room)).join('')}` : ''}
       </div>
       ${isStaff ? `<div class="grid" style="margin-top:16px">
         <form class="card stack" id="roomFormCreateForm">
@@ -878,8 +958,11 @@
     const notifications = workspace.notifications || [];
 
     return `<section class="card" style="margin-top:16px">
-      <h2>Classroom AI assistant</h2>
-      <p class="sub">Classroom-scoped Q&A and confirmed changes. Nothing mutates or notifies until you confirm.</p>
+      <div class="row-wrap" style="justify-content:space-between;align-items:center">
+        <h2 style="margin:0">Classroom AI assistant</h2>
+        ${msgs.length ? '<button class="btn xs ghost" type="button" id="clearRoomAssistant">Clear chat</button>' : ''}
+      </div>
+      <p class="sub" style="margin-top:6px">Classroom-scoped Q&A, follow-up context, and confirmed changes. Nothing mutates or notifies until you confirm.</p>
       <div class="card chat" id="roomAssistantMsgs" aria-live="polite" style="margin-top:8px">${messagesHtml}</div>
       ${workspace.assistantError ? `<p class="err" role="alert" style="margin-top:8px">${esc(workspace.assistantError)}</p>` : ''}
       <form class="row" id="roomAssistantForm" style="margin-top:8px">
@@ -1142,7 +1225,7 @@
       </div>
       <div class="card-actions">
         <button class="btn sm ghost" type="button" data-toggle-comments="${a.id}">${commentsOpen ? 'Hide comments' : 'Comments'}</button>
-        ${isStudentOnly() ? `<button class="btn sm ${a.completedByMe ? 'ghost' : ''}" type="button" data-complete-asg="${a.id}" data-done="${a.completedByMe ? '1' : '0'}" ${a.status === 'CLOSED' && !a.completedByMe ? 'disabled' : ''}>${a.completedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
+        ${(isStudentOnly() || isCr()) ? `<button class="btn sm ${a.completedByMe ? 'ghost' : ''}" type="button" data-complete-asg="${a.id}" data-done="${a.completedByMe ? '1' : '0'}" ${a.status === 'CLOSED' && !a.completedByMe ? 'disabled' : ''}>${a.completedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
         ${isAuthor(a) && a.status === 'DRAFT' ? `<button class="btn sm" type="button" data-publish-asg="${a.id}">Publish</button>` : ''}
         ${isAuthor(a) && a.status === 'PUBLISHED' ? `<button class="btn sm ghost" type="button" data-close-asg="${a.id}">Close</button>` : ''}
         ${canModifyItem(a) ? `<button class="btn sm danger" type="button" data-del-asg="${a.id}">Delete</button>` : ''}
@@ -1162,7 +1245,7 @@
       </div>
       <div class="card-actions">
         ${safeLink ? `<a class="btn sm" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">Open form</a>` : ''}
-        ${isStudentOnly() ? `<button class="btn sm ghost" type="button" data-submit-form="${f.id}" data-submitted="${f.submittedByMe ? '1' : '0'}">${f.submittedByMe ? 'Undo submitted' : 'Mark submitted'}</button>` : ''}
+        ${(isStudentOnly() || isCr()) ? `<button class="btn sm ghost" type="button" data-submit-form="${f.id}" data-submitted="${f.submittedByMe ? '1' : '0'}">${f.submittedByMe ? 'Undo complete' : 'Mark complete'}</button>` : ''}
         ${canModifyItem(f) ? `<button class="btn sm ghost" type="button" data-edit-form="${f.id}">Edit</button><button class="btn sm danger" type="button" data-del-form="${f.id}">Delete</button>` : ''}
       </div>
     </div>`;
@@ -2497,6 +2580,20 @@
           workspace.feedQuery = ($('#roomFeedQuery').value || '').trim();
           roomAction(refreshE12);
         };
+        document.querySelectorAll('[data-room-asg-filter]').forEach(btn => {
+          btn.onclick = () => { workspace.asgCompletionFilter = btn.dataset.roomAsgFilter; draw(v); };
+        });
+        if ($('#roomAsgSort')) $('#roomAsgSort').onchange = e => {
+          workspace.asgSort = e.target.value;
+          draw(v);
+        };
+        document.querySelectorAll('[data-room-form-filter]').forEach(btn => {
+          btn.onclick = () => { workspace.formCompletionFilter = btn.dataset.roomFormFilter; draw(v); };
+        });
+        if ($('#roomFormSort')) $('#roomFormSort').onchange = e => {
+          workspace.formSort = e.target.value;
+          draw(v);
+        };
         if ($('#roomAsgForm')) $('#roomAsgForm').onsubmit = e => {
           e.preventDefault();
           const form = e.target;
@@ -3033,6 +3130,12 @@
             await refreshDrive();
           });
         };
+        if ($('#clearRoomAssistant')) $('#clearRoomAssistant').onclick = () => {
+          workspace.assistantMessages = [];
+          workspace.assistantClarification = null;
+          workspace.assistantError = '';
+          draw(v);
+        };
         if ($('#roomAssistantForm')) $('#roomAssistantForm').onsubmit = async e => {
           e.preventDefault();
           const input = $('#roomAssistantInput');
@@ -3042,13 +3145,17 @@
             ? clarifiedPrompt(workspace.assistantClarification, answer)
             : answer;
           workspace.assistantMessages = workspace.assistantMessages || [];
+          const history = workspace.assistantMessages.slice(-10).map(m => ({
+            role: m.me ? 'user' : 'assistant',
+            content: String(m.text || '')
+          }));
           workspace.assistantMessages.push({ me: true, text: answer });
           workspace.assistantLoading = true;
           workspace.assistantError = '';
           draw(v);
           try {
             const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Dhaka';
-            const reply = await post(path + '/assistant/ask', { prompt, timeZone });
+            const reply = await post(path + '/assistant/ask', { prompt, timeZone, history });
             workspace.assistantMessages.push({
               me: false,
               text: reply.message,

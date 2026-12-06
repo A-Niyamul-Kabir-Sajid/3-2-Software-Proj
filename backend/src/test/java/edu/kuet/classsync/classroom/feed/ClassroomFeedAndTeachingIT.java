@@ -379,6 +379,78 @@ class ClassroomFeedAndTeachingIT {
                 .andExpect(jsonPath("$.pinned").value(true));
     }
 
+    @Test
+    void crAndStudentCanMarkCompleteFilterPendingAndSortByDeadline() throws Exception {
+        String crBearer = auth.bearer(RoleName.CR);
+        JsonNode room = createClassroom(crBearer, "DeadlineRoom-" + shortId());
+        long roomId = room.get("id").asLong();
+        String base = "/api/v1/classrooms/" + roomId;
+
+        User teacher = auth.createUser(RoleName.TEACHER);
+        String teacherBearer = auth.bearer(teacher);
+        inviteAndRedeemTeacher(crBearer, teacherBearer, base);
+
+        String laterDue = java.time.Instant.now().plus(5, java.time.temporal.ChronoUnit.DAYS).toString();
+        String soonerDue = java.time.Instant.now().plus(2, java.time.temporal.ChronoUnit.DAYS).toString();
+
+        long asgLater = json.readTree(mvc.perform(post(base + "/assignments")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Later Task\",\"dueAt\":\"" + laterDue + "\",\"sectionIds\":[],\"subjectIds\":[]}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        long asgSooner = json.readTree(mvc.perform(post(base + "/assignments")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Sooner Task\",\"dueAt\":\"" + soonerDue + "\",\"sectionIds\":[],\"subjectIds\":[]}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        mvc.perform(post(base + "/assignments/" + asgLater + "/publish").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk());
+        mvc.perform(post(base + "/assignments/" + asgSooner + "/publish").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk());
+
+        // CR can mark complete; Teacher cannot
+        mvc.perform(post(base + "/assignments/" + asgSooner + "/complete").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isCreated());
+        mvc.perform(post(base + "/assignments/" + asgSooner + "/complete").header(HttpHeaders.AUTHORIZATION, teacherBearer))
+                .andExpect(status().isForbidden());
+
+        // Sort by deadline puts sooner first; status=pending shows only not-completed
+        mvc.perform(get(base + "/assignments?sort=due").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Sooner Task"))
+                .andExpect(jsonPath("$[0].completedByMe").value(true))
+                .andExpect(jsonPath("$[1].title").value("Later Task"));
+
+        mvc.perform(get(base + "/assignments?status=pending").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].title").value("Later Task"));
+
+        // Forms: CR can mark submitted, filter pending, and sort by deadline
+        long formLater = json.readTree(mvc.perform(post(base + "/forms")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Later Form\",\"url\":\"https://forms.gle/l\",\"deadline\":\"" + laterDue + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        long formSooner = json.readTree(mvc.perform(post(base + "/forms")
+                        .header(HttpHeaders.AUTHORIZATION, crBearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Sooner Form\",\"url\":\"https://forms.gle/s\",\"deadline\":\"" + soonerDue + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+
+        mvc.perform(post(base + "/forms/" + formSooner + "/submit").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isCreated());
+        mvc.perform(get(base + "/forms?sort=deadline").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Sooner Form"))
+                .andExpect(jsonPath("$[0].submittedByMe").value(true))
+                .andExpect(jsonPath("$[1].title").value("Later Form"));
+        mvc.perform(get(base + "/forms?status=pending").header(HttpHeaders.AUTHORIZATION, crBearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(formLater));
+    }
+
     private JsonNode createClassroom(String bearer, String name) throws Exception {
         String body = mvc.perform(post("/api/v1/classrooms")
                         .header(HttpHeaders.AUTHORIZATION, bearer)

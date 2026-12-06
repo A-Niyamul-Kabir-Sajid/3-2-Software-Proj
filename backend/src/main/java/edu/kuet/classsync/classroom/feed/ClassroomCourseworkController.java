@@ -170,8 +170,9 @@ public class ClassroomCourseworkController {
             @RequestParam(required = false) Long sectionId,
             @RequestParam(required = false) Long subjectId,
             @RequestParam(required = false) Boolean noSubject,
-            @RequestParam(required = false) String status) {
-        return courseworkService.listForms(roomId, sectionId, subjectId, noSubject, status);
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String sort) {
+        return courseworkService.listForms(roomId, sectionId, subjectId, noSubject, status, sort);
     }
 
     @GetMapping("/forms/{id}")

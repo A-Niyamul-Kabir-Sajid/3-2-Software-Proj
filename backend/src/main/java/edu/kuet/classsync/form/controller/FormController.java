@@ -64,14 +64,14 @@ public class FormController {
     }
 
     @PostMapping("/{id}/submit")
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAnyRole('STUDENT','CR')")
     public ResponseEntity<FormSubmissionResponse> submit(@PathVariable Long id) {
         FormSubmissionResponse created = service.submit(id);
         return ResponseEntity.created(URI.create("/api/v1/forms/" + id + "/submit")).body(created);
     }
 
     @DeleteMapping("/{id}/submit")
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAnyRole('STUDENT','CR')")
     public ResponseEntity<Void> unsubmit(@PathVariable Long id) {
         service.unsubmit(id);
         return ResponseEntity.noContent().build();

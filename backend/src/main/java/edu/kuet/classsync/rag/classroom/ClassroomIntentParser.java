@@ -107,7 +107,7 @@ public class ClassroomIntentParser {
     private static final Pattern SUBJECT_CODE = Pattern.compile(
             "\\b([A-Za-z]{2,6})[\\s-]*(\\d{3,4})\\b");
     private static final Pattern SECTION_HINT = Pattern.compile(
-            "\\b(?:section|sec)\\s+([A-Za-z0-9_-]+)\\b", Pattern.CASE_INSENSITIVE);
+            "\\b(?:section|sec)\\s*[-:]?\\s*([A-Za-z0-9_-]+)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern TEACHER_HONORIFIC = Pattern.compile(
             "([A-Za-z][A-Za-z.\\s]{0,35}?)\\s+(?:ma'am|mam|madam|sir)(?:['’]s)?\\b",
             Pattern.CASE_INSENSITIVE);

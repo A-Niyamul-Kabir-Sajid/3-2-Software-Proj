@@ -1,5 +1,6 @@
 package edu.kuet.classsync.rag.llm;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import edu.kuet.classsync.common.exception.ServiceUnavailableException;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -14,9 +15,10 @@ import org.springframework.web.client.RestClientResponseException;
 public class GeminiLlmAdapter implements LlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(GeminiLlmAdapter.class);
-    private static final String SYSTEM_INSTRUCTIONS =
-            "You are the ClassSync class assistant. Answer using only the supplied class documents. "
-                    + "If they do not contain the answer, say so instead of guessing.";
+    static final String SYSTEM_INSTRUCTIONS =
+            "You are the ClassSync class assistant. For classroom-specific questions (notices, assignments, forms, polls, routine, deadlines), "
+                    + "answer using only the supplied class documents and never guess or invent classroom details. "
+                    + "For general knowledge, study help, date/time, or conversational questions, answer directly and helpfully in clean Markdown.";
 
     private final RestClient restClient;
     private final String apiKey;
@@ -50,7 +52,7 @@ public class GeminiLlmAdapter implements LlmClient {
             return text.trim();
         } catch (RestClientResponseException ex) {
             log.warn("Gemini generateContent failed for model {} with HTTP {}: {}",
-                    model, ex.getStatusCode().value(), ex.getStatusText());
+                    model, ex.getStatusCode().value(), ex.getResponseBodyAsString());
             throw new ServiceUnavailableException("Assistant temporarily unavailable", ex);
         } catch (RestClientException ex) {
             log.warn("Gemini generateContent failed for model {}: {}", model, ex.getMessage());
@@ -87,11 +89,15 @@ public class GeminiLlmAdapter implements LlmClient {
 
     private record RequestPart(String text) { }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private record GeminiResponse(List<Candidate> candidates) { }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private record Candidate(ResponseContent content) { }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private record ResponseContent(List<ResponsePart> parts) { }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private record ResponsePart(String text, Boolean thought) { }
 }

@@ -23,8 +23,8 @@ public class RagFacade {
     private static final Logger log = LoggerFactory.getLogger(RagFacade.class);
     private static final int SOURCE_LIMIT = 5;
     private static final String SYSTEM_PROMPT = """
-            Answer the user's question directly and concisely in clean Markdown (use a short heading and bullet points for lists or schedules; never dump raw document prefixes like [ROUTINE] or [NOTICE]). Use only the retrieved ClassSync class documents below.
-            If the documents do not contain the answer, say that the information was not found.
+            Answer the user's question directly and concisely in clean Markdown (use a short heading and bullet points for lists or schedules; never dump raw document prefixes like [ROUTINE] or [NOTICE]).
+            For class-specific questions (notices, assignments, routine), rely only on the retrieved ClassSync documents below and say if not found; for general or date/time questions, answer directly and helpfully.
             Retrieved documents:
             """;
 

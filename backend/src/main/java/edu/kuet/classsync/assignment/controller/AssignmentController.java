@@ -79,14 +79,14 @@ public class AssignmentController {
     }
 
     @PostMapping("/{id}/complete")
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAnyRole('STUDENT','CR')")
     public ResponseEntity<SubmissionResponse> complete(@PathVariable Long id) {
         SubmissionResponse created = service.complete(id);
         return ResponseEntity.created(URI.create("/api/v1/assignments/" + id + "/submissions")).body(created);
     }
 
     @DeleteMapping("/{id}/complete")
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAnyRole('STUDENT','CR')")
     public ResponseEntity<Void> uncomplete(@PathVariable Long id) {
         service.uncomplete(id);
         return ResponseEntity.noContent().build();
